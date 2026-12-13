@@ -11,7 +11,9 @@ devstack does not have: **app-version switching** and **Windows Service install*
 > [docs/คู่มือ.html](docs/คู่มือ.html) · [offline/air-gapped](docs/OFFLINE-DEPLOY.md) ·
 > เทียบกับ devstack [docs/เปรียบเทียบ-devstack.md](docs/เปรียบเทียบ-devstack.md) ·
 > credits + ความเห็นต่อโปรเจกต์ [docs/ABOUT-TH.md](docs/ABOUT-TH.md) ·
-> diagrams (SVG+Mermaid) [docs/diagrams.md](docs/diagrams.md) ·`r`n> project timeline [apphistory.md](apphistory.md) ·
+> diagrams (SVG+Mermaid) [docs/diagrams.md](docs/diagrams.md) ·
+> project timeline [apphistory.md](apphistory.md) ·
+> [cross-version PHP testing](docs/PHP-SWITCH-TEST.md) ·
 > deep dives: [review](review.md) (bugs found & fixed) · [audit](audit.md) (security) ·
 > [concept](concept.md) (architecture) · [soul](soul.md) (philosophy) · [ai](ai.md) (for AI agents)
 
@@ -42,7 +44,7 @@ Open <http://127.0.0.1:8077/app/> and switch between the samples:
 ```cmd
 aptstack use todo-app     :: real CRUD app backed by MySQL
 aptstack use sysinfo-app  :: machine inventory (IPv4/subnet/CPU/RAM/disk)
-aptstack next | prev      :: cycle · aptstack use - = rollback
+aptstack next | prev      :: cycle · aptstack use - = rollback (app เท่านั้น)
 ```
 
 | Sample | Proves |
@@ -65,11 +67,15 @@ aptstack next | prev      :: cycle · aptstack use - = rollback
 :: add + switch app version
 aptstack add app C:\deploy\myapp-1.2.0.zip
 aptstack use 1.2.0
-aptstack use -            :: rollback
+aptstack use -            :: rollback แอป · ใช้ php/mysql/apache - สำหรับ component อื่น
 
 :: add + switch PHP
 aptstack add php C:\Downloads\php-8.3.36-Win32-vs16-x64.zip
 aptstack use php 8.3.36
+:: rollback PHP: aptstack use php -   (full guide: docs/PHP-SWITCH-TEST.md)
+
+:: NOTE: `use mysql <ver>` starts a NEW EMPTY datadir.
+:: To keep data when changing engine: aptstack backup -> aptstack migrate mysql <ver>
 
 :: run as a Windows Service (needs admin)
 aptstack service install
@@ -205,7 +211,7 @@ are ignored on purpose (this repo is public).
 | `aptstack use <ver>` | switch app version (+ auto restart) |
 | `aptstack use php <ver>` | switch PHP (+ auto restart) |
 | `aptstack use` | menu (pick by number) |
-| `aptstack use -` | rollback to previous version |
+| `aptstack use -` | rollback to previous **app** version only (see `use php -` / `use mysql -` / `use apache -`) |
 | `aptstack next` / `prev` | cycle app versions |
 | `aptstack start` / `stop` / `restart` | stack lifecycle |
 | `aptstack status` | running? which version? |
@@ -240,6 +246,25 @@ are ignored on purpose (this repo is public).
 | Web (Apache mod_php / PHP built-in) | `8077` | `config\stack.json` → `httpPort` |
 | HTTPS (Apache only) | `8443` | `config\stack.json` → `httpsPort` |
 | MariaDB | `3307` | `config\stack.json` → `dbPort` |
+
+### Production ports (80/443)
+
+By default aptstack binds **loopback only** (`bindAddress` = `127.0.0.1`) on 8077/8443/3307 —
+nothing is exposed to the network. Serving on the standard ports from another machine is an
+explicit operator choice:
+
+```cmd
+aptstack config port 80 3306 443   :: http / db / https  (third value = httpsPort)
+aptstack config bind 0.0.0.0       :: listen on every interface  (alias: all)
+aptstack restart                   :: apply the new ports + bind address
+aptstack doctor                    :: reports the bind address, warns on 0.0.0.0
+```
+
+- Ports below 1024 (80/443) need **administrator rights** on Windows; the CLI warns when not elevated.
+- `0.0.0.0` listens on **every interface** — configure the **firewall** and **authentication** yourself;
+  never expose phpMyAdmin / the console without auth.
+- Use a real TLS cert for HTTPS (`aptstack tls import fullchain.pem privkey.pem`).
+- Return to loopback with `aptstack config bind 127.0.0.1` (alias `local`) then `aptstack restart`.
 
 Want to keep using **XAMPP's MySQL** instead of the bundled MariaDB?
 Set `"dbMode": "external"` and `"dbPort": 3306` in `config\stack.json` — aptstack will neither

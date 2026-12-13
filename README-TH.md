@@ -83,7 +83,7 @@ aptstack doctor           :: ตรวจสุขภาพ + ช่องโห
 aptstack list             :: เห็น path เต็มของทุก app
 aptstack use todo-app     :: Todolist (ใช้ database จริง)
 aptstack use sysinfo-app  :: inventory เครื่อง (IPv4/subnet/CPU/RAM/disk)
-aptstack next | prev      :: วนดู · aptstack use - = ย้อนกลับ
+aptstack next | prev      :: วนดู · aptstack use - = ย้อนกลับแอป · use php - / mysql - / apache - = ย้อนกลับ component
 ```
 
 | ตัวอย่าง | พิสูจน์ |
@@ -212,7 +212,7 @@ aptstack restart
 aptstack add app C:\deploy\myapp-1.2.0.zip     :: หรือชี้ไปโฟลเดอร์
 
 aptstack use 1.2.0        :: สลับ + restart ให้เอง
-aptstack use -            :: ไม่ดี! ย้อนกลับตัวเมื่อกี้ทันที
+aptstack use -            :: ย้อนกลับแอปเท่านั้น · ใช้ php - / mysql - / apache - สำหรับ component อื่น
 aptstack next             :: วนดูหลายเวอร์ชัน
 ```
 
@@ -252,14 +252,17 @@ aptstack doctor
 > เลือกตัวไหน? → **8.3.36** (ปลอดภัย + กระโดดจาก 8.1 ไม่มาก โค้ด CodeIgniter เก่าไม่พัง)
 > โหลดแบบ **Thread Safe x64** (`php-x.y.z-Win32-vs16-x64.zip`)
 
-### 3) เปลี่ยน Apache / MySQL (เหมือน PHP เป๊ะ)
+### 3) เปลี่ยน Apache / MySQL
+
+> **⚠️ สำคัญ (1.4.0):** `aptstack use mysql <ver>` **เริ่มด้วย datadir ว่าง** — ไม่ได้ก็อปข้อมูลเดิมมา
+> ถ้าต้องการย้ายข้อมูลจริง: `aptstack backup` → `aptstack migrate mysql <ver>` → ตรวจ → ย้อนกลับด้วย `aptstack use mysql <ver เก่า>`
 
 ```cmd
-aptstack add apache C:\Downloads\httpd-2.4.69-Win64-VS18.zip
+aptstack add apache C:\Downloads\httpd-2.4.69-261002-Win64-VS18.zip
 aptstack use apache 2.4.69        :: สลับ Apache + restart
 
 aptstack add mysql  C:\Downloads\mariadb-11.4.13-winx64.zip
-aptstack use mysql  11.4.13       :: สลับ MySQL (datadir แยกต่อ version ข้อมูลไม่ปน)
+aptstack use mysql  11.4.13       :: สลับ MySQL (datadir ใหม่ = ว่าง! ใช้ migrate ถ้าต้องการข้อมูลเดิม)
 ```
 
 web server ที่ใช้ตอนนี้ดูที่ `webMode` ใน `config\stack.json`:
@@ -377,7 +380,8 @@ aptstack\
   (ค่าเริ่มต้น `app`) คือ *ชื่อ* ของ junction ใน `www\` และเป็น URL path `/app/`
 
 สลับเวอร์ชัน = ชี้ junction ใหม่เท่านั้น (`www\app -> versions\<ที่ใช้อยู่>`)
-เวอร์ชันเดิมยังอยู่บนดิสก์ครบ → `aptstack use -` ย้อนกลับได้ทันที
+เวอร์ชันเดิมยังอยู่บนดิสก์ครบ → ย้อนกลับแอปด้วย `aptstack use -` · ย้อนกลับ PHP/Apache/MySQL ด้วย `aptstack use php -` / `use apache -` / `use mysql -`
+ดูคู่มือทดสอบข้าม 2 PHP: [docs/PHP-SWITCH-TEST.md](docs/PHP-SWITCH-TEST.md)
 
 **กฎสั้น ๆ**
 
@@ -406,6 +410,26 @@ aptstack\
 (ปลอดภัย ไม่ kill ของคนอื่น) ส่วน web + phpMyAdmin ยังรันจาก aptstack ที่ port 8077
 
 > phpMyAdmin ใน `www\phpmyadmin\` ชี้ `127.0.0.1:3306` ให้ตรงกับ `dbPort` ที่ใช้จริง
+
+---
+
+## พอร์ต production (80/443)
+
+ค่าเริ่มต้น aptstack **ฟังเฉพาะ loopback** (`bindAddress` = `127.0.0.1`) ที่พอร์ต 8077/8443/3307
+— ไม่เปิดสู่อื่นบน network ถ้าจะให้บริการจากเครื่องอื่นด้วยพอร์ตมาตรฐานต้อง**เลือกเองชัดเจน**:
+
+```cmd
+aptstack config port 80 3306 443   :: http / db / https (ค่าที่ 3 = httpsPort)
+aptstack config bind 0.0.0.0       :: ฟังทุก interface (alias: all)
+aptstack restart                   :: ใช้พอร์ต + bind ใหม่
+aptstack doctor                    :: รายงาน bind address + เตือนถ้าเป็น 0.0.0.0
+```
+
+- พอร์ตต่ำกว่า 1024 (80/443) **ต้องมีสิทธิ์ administrator** บน Windows — CLI จะเตือนถ้าไม่ได้รัน as admin
+- `0.0.0.0` = เปิด web server ทุก interface → ตั้ง **firewall** + **authentication** เอง
+  · **ห้ามเปิด phpMyAdmin/console ออกสู่ network โดยไม่มี auth**
+- HTTPS ต้องใช้ **cert จริง**: `aptstack tls import fullchain.pem privkey.pem`
+- กลับไป loopback: `aptstack config bind 127.0.0.1` (alias `local`) แล้ว `aptstack restart`
 
 ---
 

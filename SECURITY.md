@@ -24,6 +24,12 @@ aptstack doctor
 > PHP 8.1 ที่ติดมาใน bundle เก่า ถูกเก็บไว้ที่ `stack\php\8.1.34` **เฉพาะสำหรับเทียบโค้ดเก่า
 > ในเครื่อง developer เท่านั้น** — ห้ามใช้เป็น production และห้ามเปิดพอร์ตออกอินเทอร์เน็ต
 
+> ตั้งแต่ v1.4.0 หน้าเว็บคอนโซล**ปฏิเสธการสลับ**ไป PHP ต่ำกว่า floor
+> (8.2.35 / 8.3.36 / 8.4.27 / 8.5.12) หรือ EOL (≤8.1) — การใช้ PHP ≤8.1 ทำได้เฉพาะผ่าน CLI/dev
+> บนเครื่องที่แยกจากเน็ตเท่านั้น
+>
+> คู่มือทดสอบข้ามเวอร์ชัน PHP: [docs/PHP-SWITCH-TEST.md](docs/PHP-SWITCH-TEST.md)
+
 ## 2. ค่า hardening ที่ aptstack บังคับใช้
 
 Generate ใหม่ทุกครั้งที่ `start` / `use php` จาก `templates\php-hardening.ini`:
@@ -96,7 +102,13 @@ repo นี้เป็น **public** — `.gitignore` กันไว้แล�
   ไม่ใช่ self-signed
 - ❌ ไม่ patch PHP ให้ — ต้องอัปเดต binary เอง
 - ❌ ไม่ได้แก้ช่องโหว่ในโค้ดแอป (SQL injection / XSS ฯลฯ) — ตรวจด้วย static review ของแอป
-- ❌ ไม่ได้ firewall พอร์ต — 8077/8443/3307 bind localhost แต่ถ้าเปิด firewall ต้องกำหนดเอง
+- ⚠️ ไม่ได้ firewall พอร์ต — ตั้งแต่ v1.4.0 Apache/HTTPS ผูก `127.0.0.1` **ตามค่าเริ่มต้น**
+  (`bindAddress=127.0.0.1`, config ที่ generate ใช้ `{{BIND}}` + `Require local` ผ่าน `{{REQUIRE}}`)
+  · 8077/8443/3307 จึงฟังเฉพาะ loopback · การเปิด **80/443 + `0.0.0.0` ต้อง opt-in เอง**:
+  `aptstack config port 80 3306 443` + `aptstack config bind 0.0.0.0` แล้ว `aptstack restart`
+  · พอร์ต <1024 ต้องสิทธิ์ **administrator** (CLI เตือนถ้าไม่ elevated) · ต้องตั้ง **firewall** + **authentication** เอง
+  · HTTPS ต้องใช้ **cert จริง** (`aptstack tls import`) · `aptstack doctor` รายงาน bind address และเตือนถ้า `0.0.0.0`
+  · **ห้ามเปิด phpMyAdmin/console ออกสู่ network โดยไม่มี auth**
 - ❌ ไม่มี rate limit / WAF / reverse proxy — ถ้าเปิดสู่ internet ให้ต่อ proxy (Caddy/Nginx) ไว้หน้า
 
 ## 6. Checklist ก่อนขึ้น server จริง
@@ -107,6 +119,9 @@ aptstack doctor          :: ต้องไม่มี [ERR]
 :: ตั้ง dbMode/dbPort ให้ตรง
 aptstack backup          :: dump ไว้ก่อนเสมอ
 aptstack service install :: ลง service (admin)
+:: ถ้าจะเปิด 80/443 + 0.0.0.0 (opt-in เท่านั้น):
+::   aptstack config port 80 3306 443 -> aptstack config bind 0.0.0.0 -> aptstack restart -> aptstack doctor
+::   (ต้อง admin · ตั้ง firewall + auth · cert จริง aptstack tls import · ห้ามเปิด phpMyAdmin/console ไม่มี auth)
 ```
 
 ---
@@ -120,7 +135,7 @@ aptstack service install :: ลง service (admin)
 | PHP เป็น 8.5.12 / 8.4.27 / 8.3.36 / 8.2.35 ขึ้นไป | ✅ | active = **8.3.36** (`aptstack list`) |
 | 8.1 และต่ำกว่า ห้ามใช้ production | ✅ | `doctor` = `[ERR] ... EOL` ทันทีที่สลับไป 8.1.34 |
 | อัปเดตแล้วต้อง restart PHP worker | ✅ | `use php` / `start` / `restart` restart ให้เอง |
-| ถ้าอัปเดตไม่ได้ → แยกระบบออกจากอินเทอร์เน็ต | ✅ (ออกแบบ) | bind `127.0.0.1` ทั้ง web และ DB |
+| ถ้าอัปเดตไม่ได้ → แยกระบบออกจากอินเทอร์เน็ต | ✅ | ตั้งแต่ v1.4.0 bind `127.0.0.1` เป็นค่าเริ่มต้นทั้ง Apache/HTTPS (`{{BIND}}` + `Require local` ผ่าน `{{REQUIRE}}`) และ DB — ไม่ใช่แค่ DB; การเปิด 80/443 + `0.0.0.0` ต้อง opt-in (`config port` / `config bind` + `restart`) พร้อมสิทธิ์ admin, firewall, cert จริง (`aptstack tls import`) และ auth; `doctor` เตือนถ้า bind `0.0.0.0` |
 | แค่ขึ้นหน้า "ปิดปรับปรุง" ไม่เพียงพอ | ✅ | ไม่ได้ทำ — patch ที่ runtime จริง |
 
 ### 7.2 เทียบ `security-php2.txt` (Aikido / PHP2Shell)
@@ -162,6 +177,7 @@ mysqli                             = YES
 [OK]   ไม่พบ memory-limit error ใน log (ไม่เข้าข่าย IOC)
 [OK]   my.ini / php.ini : path ทั้งหมดอยู่ใน bundle
 [OK]   MariaDB bind 127.0.0.1, local_infile ปิด
+[OK]   bind address = 127.0.0.1 (loopback) — เตือนถ้าเป็น 0.0.0.0
 [OK]   ไม่มีไฟล์ .sql / binary / โค้ดแอป ถูก track ใน git
 [OK]   ผ่านทุกข้อ
 ```

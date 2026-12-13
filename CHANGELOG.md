@@ -1,5 +1,55 @@
 # Changelog
 
+## 1.4.0 — 2026-12-14
+
+### Fixed — audit issues #1-#4, #8, #16, #17
+
+- **#1 rollback** — `use -` only restored the app, while docs taught it as PHP rollback. Added
+  `use php -`, `use mysql -`, `use apache -`; bare `use php` now toggles back to `phpPrev`.
+  Help text and handbooks updated.
+- **#2 switch safety** — switch commands now check the restart result and restore the previous
+  config on failure instead of silently leaving the stack down. `Switch-Apache` validates that
+  the active PHP is Thread Safe (mod_php) *before* changing `webMode`; `Switch-App` returns early
+  when the version is already active; the script-level `-NoRestart` flag is now forwarded.
+- **#3 `doctor`** — no longer crashes when `config\php.ini` is missing or has no `memory_limit`
+  line (common right after `use php` and before the first `start`).
+- **#4 network exposure** — Apache and HTTPS now bind `127.0.0.1` and use `Require local` by
+  default. Exposing the stack to the LAN now requires an explicit `aptstack config bind 0.0.0.0`
+  (or a template edit) plus firewall/auth, and `SECURITY.md` / `audit.md` were corrected to match reality.
+- **#8 web console** — enforces the same PHP security floor as `doctor` (8.2.35 / 8.3.36 /
+  8.4.27 / 8.5.12; EOL <= 8.1 rejected), so a single POST can no longer downgrade to a
+  vulnerable PHP. Command execution also works when the bundle path contains spaces.
+- **#16 documentation** — added `docs/PHP-SWITCH-TEST.md`: a full workflow for testing one app
+  across two PHP versions (backup, add with the correct zip, switch, doctor, extension check,
+  composer/base_url checks, one-command rollback).
+- **#17 MySQL switching** — `use mysql <ver>` now warns loudly that the new engine starts with an
+  empty datadir; docs give the data-preserving path `backup` -> `migrate mysql <ver>`.
+
+### Added — production ports
+
+- **`aptstack config bind <127.0.0.1|0.0.0.0>`** (aliases `local` / `all`) — sets the new `bindAddress`
+  key (default `127.0.0.1`). `0.0.0.0` makes the web server listen on every interface; apply with
+  `aptstack restart`. Network exposure is now an explicit operator choice (firewall/auth are the
+  operator's responsibility).
+- **`aptstack config port <httpPort> <dbPort> <httpsPort>`** — now honors the **third** value
+  (`httpsPort`); production example `aptstack config port 80 3306 443`. Ports below 1024 require
+  administrator rights on Windows; the CLI warns when not elevated.
+- **`aptstack doctor`** — now reports the bind address and warns when it is `0.0.0.0`.
+- Generated Apache config uses `{{BIND}}` / `{{REQUIRE}}`: loopback emits `Require local`,
+  `0.0.0.0` emits `Require all granted`.
+
+### Changed
+
+- Default web/HTTPS bind is loopback-only. Review `templates/httpd.conf.tpl` and
+  `templates/ssl.conf.tpl` before exposing to a network.
+- `VERSION` bumped to `1.4.0`.
+
+### Still open
+
+Issues #5-#7, #9-#12, #14-#15 and #18 remain open: service privileges/watchdog, sysinfo sample
+exposure, zip/path validation, update backups, hardening defaults and stale docs. Issue #20
+(nginx reverse proxy) is a roadmap enhancement and is not part of this release.
+
 ## 1.3.9 — 2026-11-11
 
 ### Added

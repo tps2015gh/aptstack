@@ -73,17 +73,29 @@ function list_phps(string $root): array {
     sort($out); return $out;
 }
 
-/** รันคำสั่ง CLI —  whitelist เท่านั้น, ทุก arg ผ่าน escapeshellarg */
+/** 1.4.0: กัน downgrade ไป PHP ที่ยังไม่ patch / EOL (ตรงกับตารางใน aptstack.ps1:72-76) */
+function php_is_supported(string $v): bool {
+    $min = ['8.5' => '8.5.12', '8.4' => '8.4.27', '8.3' => '8.3.36', '8.2' => '8.2.35'];
+    $p = explode('.', $v);
+    if (count($p) < 3) return false;
+    $minor = $p[0] . '.' . $p[1];
+    if (!isset($min[$minor])) return false; // 8.1 และต่ำกว่า = EOL
+    return version_compare($v, $min[$minor], '>=');
+}
+
+/** รันคำสั่ง CLI — whitelist เท่านั้น, สร้าง -Command แบบไม่ซ้อน escapeshellarg */
 function apt_run(array $args): string {
     global $ROOT;
     $ps = $ROOT . '/aptstack.ps1';
     if (!is_file($ps)) return 'ไม่พบ aptstack.ps1';
     // บังคับ PowerShell คาย output เป็น UTF-8 — ไม่งั้นภาษาไทยกลายเป็น ????
     // (ค่า default คือ OEM codepage ของ Windows)
-    $inner = '& ' . escapeshellarg($ps);
-    foreach ($args as $a) { $inner .= ' ' . escapeshellarg((string)$a); }
+    // ใช้ single quote ภายใน (PowerShell อ่านได้) แล้วห่อด้วย " ชั้นเดียว
+    // -> path ที่มีช่องไฟไม่พัง และยังบังคับ UTF-8 เหมือนเดิม
+    $inner = "& '" . str_replace("'", "''", $ps) . "'";
+    foreach ($args as $a) { $inner .= " '" . str_replace("'", "''", (string)$a) . "'"; }
     $script = '[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; ' . $inner;
-    $cmd = 'powershell -NoProfile -ExecutionPolicy Bypass -Command ' . escapeshellarg($script);
+    $cmd = 'powershell -NoProfile -ExecutionPolicy Bypass -Command "' . $script . '"';
     $out = shell_exec($cmd . ' 2>&1');
     return is_string($out) ? $out : '';
 }
@@ -118,6 +130,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $v = (string)($_POST['php'] ?? '');
             if (!preg_match('/^\d+\.\d+\.\d+$/', $v)) throw 'เวอร์ชัน PHP ไม่ถูกต้อง';
             if (!in_array($v, $phps, true)) throw 'ไม่พบ PHP เวอร์ชันนี้';
+            if (!php_is_supported($v)) throw 'PHP รุ่นนี้ยังไม่ patch RCE หรือ EOL — ห้ามสลับผ่าน console (ใช้ CLI พร้อมยืนยันเท่านั้น)';
             $out = apt_run(['use', 'php', $v]);
             $msg = "สลับ PHP -> $v";
             $msg .= "\n\n" . $out;

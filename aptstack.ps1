@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
     aptstack - portable PHP / MariaDB / app-version manager for Windows
@@ -25,6 +25,8 @@ param(
     [Parameter(Position = 1)][string]$Action,
     [Parameter(Position = 2)][string]$Value,
     [Parameter(Position = 3)][string]$Extra,
+    # ตำแหน่งที่ 5: aptstack config port <http> <db> <https> -> https มาที่นี่
+    [Parameter(Position = 4)][string]$Extra2,
     [switch]$NoRestart,
     # aptstack list --available [php|mysql|apache] -> ดูเวอร์ชันที่โหลดได้ (ต้อง declare ตรงนี้
     # ไม่งั้น PS โยน parameter binding error ก่อนถึง dispatch เหมือนกรณี -h เดิม)
@@ -107,6 +109,7 @@ function Get-Config {
         apachePrev  = ''
         mysqlPrev   = ''
         httpPort    = 8077
+        bindAddress = '127.0.0.1'   # loopback จนกว่าจะเปลี่ยนด้วย aptstack config bind all (0.0.0.0)
         dbPort      = 3307
         dbMode      = 'internal'   # internal = MariaDB ของเรา | external = ใช้ MySQL ของ XAMPP
         webMode     = 'auto'       # auto = ใช้ Apache ถ้ามี ไม่งั้น built-in | apache | builtin
@@ -452,6 +455,35 @@ function Resolve-CertPath([string]$p) {
     return (Join-Path $Root $p)
 }
 
+function Get-BindAddress($cfg) {
+    # config เก่าไม่มี bindAddress (หรือค่าว่าง) -> loopback เสมอ (backward compatible)
+    $b = "$($cfg.bindAddress)"
+    if ([string]::IsNullOrWhiteSpace($b)) { return '127.0.0.1' }
+    return $b.Trim()
+}
+
+function Get-BindRequire($cfg) {
+    # loopback = Require local | ผูกทุก interface = ต้องอนุญาตคำขอจาก LAN ด้วย
+    $b = Get-BindAddress $cfg
+    if ($b -in @('127.0.0.1', '::1')) { return 'Require local' }
+    return 'Require all granted'
+}
+
+function Test-IsAdmin {
+    # ใช้เช็คก่อนเซ็ต privileged port (< 1024) — Windows ต้อง elevation ก่อน bind
+    try {
+        $id = [Security.Principal.WindowsIdentity]::GetCurrent()
+        $p = New-Object Security.Principal.WindowsPrincipal($id)
+        return $p.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    } catch { return $false }
+}
+
+function Warn-PrivilegedPort($cfg) {
+    if (([int]$cfg.httpPort -lt 1024 -or [int]$cfg.httpsPort -lt 1024) -and -not (Test-IsAdmin)) {
+        Write-Warn2 'พอร์ต < 1024 เป็น privileged port — Windows ต้องรัน aptstack ด้วย "Run as administrator" ถึงจะ bind ได้'
+    }
+}
+
 function Get-CertSnippet($cfg) {
     # คืนเป็นข้อความถ้าพร้อมใช้ ไม่งั้นคืน ''
     if ("$($cfg.httpsEnabled)".ToLower() -ne 'true') { return '' }
@@ -469,6 +501,8 @@ function Get-CertSnippet($cfg) {
     $m = @{
         '{{APACHE_DIR}}'  = $(if ($apache) { ($apache.Dir -replace '\\', '/') } else { '' })
         '{{HTTPS_PORT}}'  = "$($cfg.httpsPort)"
+        '{{BIND}}'        = (Get-BindAddress $cfg)
+        '{{REQUIRE}}'     = (Get-BindRequire $cfg)
         '{{WWW}}'         = ($Script:P.Www -replace '\\', '/')
         '{{LOGS}}'        = ($Script:P.Logs -replace '\\', '/')
         '{{CERT}}'        = ($cert -replace '\\', '/')
@@ -520,7 +554,7 @@ function Get-VhostsSnippet($cfg) {
         [void]$sb.AppendLine('    <Directory "' + $dirF + '">')
         [void]$sb.AppendLine('        Options -Indexes +FollowSymLinks')
         [void]$sb.AppendLine('        AllowOverride All')
-        [void]$sb.AppendLine('        Require all granted')
+        [void]$sb.AppendLine('        ' + (Get-BindRequire $cfg))
         [void]$sb.AppendLine('        AcceptPathInfo On')
         [void]$sb.AppendLine('    </Directory>')
         [void]$sb.AppendLine("    ErrorLog  `"$logsF/vhost-$safe-error.log`"")
@@ -570,6 +604,8 @@ function New-HttpdConf($cfg, $php, $apacheHit) {
         '{{WWW}}'        = ($Script:P.Www -replace '\\', '/')
         '{{LOGS}}'       = ($Script:P.Logs -replace '\\', '/')
         '{{PORT}}'       = "$($cfg.httpPort)"
+        '{{BIND}}'       = (Get-BindAddress $cfg)
+        '{{REQUIRE}}'    = (Get-BindRequire $cfg)
     }
     foreach ($k in $map.Keys) { $conf = $conf.Replace($k, $map[$k]) }
 
@@ -1441,7 +1477,7 @@ function Switch-App {
     $cur = Get-CurrentAppName
     $wasRunning = [bool](Test-Running 'web')
 
-    if ($cur -eq $hit.Name) { Write-Info "ใช้ $Version อยู่แล้ว" }
+    if ($cur -eq $hit.Name) { Write-Info "ใช้ $Version อยู่แล้ว"; return }
     if ($wasRunning) { Stop-Web }
 
     Set-AppLink $hit.Name
@@ -1454,8 +1490,24 @@ function Switch-App {
     Write-Host "   www\$($cfg.appAlias) -> versions\$($hit.Name)" -ForegroundColor DarkGray
     if ($cfg.appPrev) { Write-Info "ย้อนกลับ: aptstack use -" }
 
-    if ($wasRunning -and -not $NoRestart) { Start-Sleep -Seconds 1; Start-Web $cfg | Out-Null; Cmd-Summary }
+    $ok = $true
+    if ($wasRunning -and -not $NoRestart) {
+        Start-Sleep -Seconds 1
+        $ok = Start-Web $cfg
+        if ($ok) { Cmd-Summary }
+    }
     elseif (-not $wasRunning) { Write-Info 'ยังไม่ได้รัน — aptstack start' }
+
+    if (-not $ok) {
+        Write-Err2 'restart web ไม่สำเร็จ — พยายามกลับไปแอปเดิม'
+        if ($cfg.appPrev) {
+            Set-AppLink $cfg.appPrev
+            $cfg.app = $cfg.appPrev
+            Save-Config $cfg
+            Start-Web $cfg | Out-Null
+        }
+        throw 'สลับแอปไม่สำเร็จ: web start ล้มเหลว — ดู logs\apache-error.log / logs\php-error.log'
+    }
 }
 
 function Switch-Php {
@@ -1465,7 +1517,8 @@ function Switch-Php {
     if (-not $hit.Usable) { throw "โฟลเดอร์ PHP $($hit.Version) ไม่มี php.exe" }
 
     $cfg = Get-Config
-    if ($cfg.php -and $cfg.php -ne $hit.Version) { $cfg.phpPrev = $cfg.php }
+    $oldPhp = $cfg.php
+    if ($oldPhp -and $oldPhp -ne $hit.Version) { $cfg.phpPrev = $oldPhp }
     $cfg.php = $hit.Version
     Save-Config $cfg
 
@@ -1486,7 +1539,22 @@ function Switch-Php {
     } else { Write-Ok "ผ่านเกณฑ์ความปลอดภัย (>= $need)" }
 
     if (-not $NoRestart) {
-        if (Test-Running 'web') { Write-Host ''; Write-Info 'restart web...'; Stop-Web; Start-Sleep -Seconds 1; Start-Web $cfg | Out-Null }
+        if (Test-Running 'web') {
+            Write-Host ''; Write-Info 'restart web...'
+            Stop-Web
+            Start-Sleep -Seconds 1
+            if (-not (Start-Web $cfg)) {
+                Write-Err2 'restart web หลังสลับ PHP ไม่สำเร็จ — กลับไป PHP เดิม'
+                $c2 = Get-Config
+                $c2.php = $oldPhp
+                if ($oldPhp) { $c2.phpPrev = $hit.Version }
+                Save-Config $c2
+                $oldHit = if ($oldPhp) { Resolve-Php $oldPhp } else { $null }
+                if ($oldHit) { New-PhpIni $oldHit.Dir | Out-Null }
+                Start-Web $c2 | Out-Null
+                throw 'สลับ PHP ไม่สำเร็จ: web start ล้มเหลว — ดู logs\php-error.log / logs\apache-error.log'
+            }
+        }
         else { Write-Info 'web ไม่ได้รันอยู่ — aptstack start' }
     }
 }
@@ -1496,8 +1564,9 @@ function Switch-MySql {
     $hit = Resolve-MySql $Version
     if (-not $hit) { throw "ไม่พบ MySQL/MariaDB '$Version' — เพิ่มก่อน: aptstack add mysql <zip>" }
     $cfg = Get-Config
+    $oldMySql = $cfg.mysql
     $newVal = if ($hit.Version) { $hit.Version } else { $hit.Name }
-    if ($cfg.mysql -and $cfg.mysql -ne $newVal) { $cfg.mysqlPrev = $cfg.mysql }
+    if ($oldMySql -and $oldMySql -ne $newVal) { $cfg.mysqlPrev = $oldMySql }
     $cfg.mysql = $newVal
     Save-Config $cfg
 
@@ -1507,6 +1576,7 @@ function Switch-MySql {
     Write-Host "   $($hit.Dir)" -ForegroundColor DarkGray
     Write-Info "datadir : $dd"
     Write-Info 'datadir แยกต่อ version -> สลับแล้วข้อมูลไม่ปนกัน และไม่ถูก upgrade แบบไม่ตั้งใจ'
+    Write-Warn2 'engine ใหม่เริ่มด้วย datadir ว่าง — ถ้าต้องการข้อมูลเดิม: aptstack backup แล้ว aptstack migrate mysql <version ใหม่>'
     if ($cfg.dbMode -eq 'external') { Write-Warn2 'dbMode=external อยู่ — คำสั่งนี้จะมีผลเมื่อเปลี่ยนเป็น internal' }
 
     if (Test-Running 'mysql') {
@@ -1514,7 +1584,17 @@ function Switch-MySql {
         Write-Host ''
         Stop-Db
         Start-Sleep -Seconds 1
-        Start-Db (Get-Config) | Out-Null
+        if (-not (Start-Db (Get-Config))) {
+            Write-Err2 'start engine ใหม่ไม่สำเร็จ — กลับไป engine เดิม'
+            if ($oldMySql) {
+                $c2 = Get-Config
+                $c2.mysql = $oldMySql
+                $c2.mysqlPrev = $newVal
+                Save-Config $c2
+                Start-Db $c2 | Out-Null
+            }
+            throw 'สลับ MySQL ไม่สำเร็จ: start engine ล้มเหลว — ดู logs\mysql-error.log'
+        }
     } else { Write-Info 'MySQL ยังไม่รัน — aptstack start' }
 }
 
@@ -1523,16 +1603,22 @@ function Switch-Apache {
     $hit = Resolve-Apache $Version
     if (-not $hit) { throw "ไม่พบ Apache '$Version' — เพิ่มก่อน: aptstack add apache <zip>" }
     $cfg = Get-Config
-    if ($cfg.apache -and $cfg.apache -ne $hit.Version) { $cfg.apachePrev = $cfg.apache }
-    $cfg.apache = $hit.Version
-    if ("$($cfg.webMode)".ToLower() -eq 'builtin') { $cfg.webMode = 'apache' }
-    Save-Config $cfg
 
+    # ตรวจก่อนแก้ config เสมอ — ไม่งั้นจะหยุด web ที่ทำงานอยู่แล้ว start Apache ไม่ขึ้น
     $php = Resolve-Php $cfg.php
     if (-not $php -or -not (Test-PhpApacheMod $php.Dir)) {
-        Write-Warn2 "PHP $($cfg.php) ไม่มี php*apache2_4.dll (NTS) — Apache mod_php จะ start ไม่ขึ้น"
-        Write-Info 'สลับ PHP ก่อน: aptstack use php 8.3.36'
+        throw "PHP $($cfg.php) ไม่มี php*apache2_4.dll (NTS) — Apache mod_php จะ start ไม่ขึ้น`nสลับ PHP ก่อน: aptstack use php <TS version> (หรือใช้ webMode=builtin)"
     }
+
+    $oldApache = $cfg.apache
+    $oldMode = $cfg.webMode
+    if ($oldApache -and $oldApache -ne $hit.Version) { $cfg.apachePrev = $oldApache }
+    $cfg.apache = $hit.Version
+    if ("$($cfg.webMode)".ToLower() -eq 'builtin') {
+        Write-Warn2 "สลับ Apache -> เปลี่ยน webMode builtin เป็น apache (mod_php) — กลับด้วย: aptstack config web builtin"
+        $cfg.webMode = 'apache'
+    }
+    Save-Config $cfg
 
     Write-Host ''
     Write-Host "  Apache -> $($hit.Version)" -ForegroundColor Green -NoNewline
@@ -1544,7 +1630,16 @@ function Switch-Apache {
         Write-Host ''
         Stop-Web
         Start-Sleep -Seconds 1
-        Start-Web (Get-Config) | Out-Null
+        if (-not (Start-Web (Get-Config))) {
+            Write-Err2 'start Apache ไม่สำเร็จ — กลับไป config เดิม'
+            $c2 = Get-Config
+            $c2.apache = $oldApache
+            $c2.webMode = $oldMode
+            if ($oldApache) { $c2.apachePrev = $hit.Version }
+            Save-Config $c2
+            Start-Web $c2 | Out-Null
+            throw 'สลับ Apache ไม่สำเร็จ: httpd start ล้มเหลว — ดู logs\apache-error.log'
+        }
     } else { Write-Info 'web ยังไม่รัน — aptstack start' }
 }
 
@@ -1581,36 +1676,65 @@ function Select-Interactive {
     else { Switch-Php -Version $phps[$n - $base - 1].Version }
 }
 
-function Step-App($delta) {
+function Step-App($delta, [switch]$NoRestart) {
     $list = @(Get-AppVersions)
     if ($list.Count -lt 2) { throw 'ต้องมี app version อย่างน้อย 2 — ใช้: aptstack add app <folder|zip>' }
     $cur = Get-CurrentAppName
     $idx = 0
     for ($i = 0; $i -lt $list.Count; $i++) { if ($list[$i].Name -eq $cur) { $idx = $i } }
     $idx = ($idx + $delta + $list.Count) % $list.Count
-    Switch-App -Version $list[$idx].Name
+    Switch-App -Version $list[$idx].Name -NoRestart:$NoRestart
 }
 
-function Cmd-Use($component, $ver) {
+function Cmd-Use($component, $ver, [switch]$NoRestart) {
     if (-not $component) { Select-Interactive; return }
     switch ($component.ToLower()) {
         'php'    {
-            if ($ver) { Switch-Php -Version $ver }
+            if ($ver -eq '-') {
+                $c = Get-Config
+                if (-not $c.phpPrev) { throw 'ยังไม่มีประวัติ PHP — สลับ PHP อย่างน้อย 2 ครั้งก่อน' }
+                Switch-Php -Version $c.phpPrev -NoRestart:$NoRestart
+            }
+            elseif ($ver) { Switch-Php -Version $ver -NoRestart:$NoRestart }
             else {
-                $first = Resolve-Php $null
-                if (-not $first) { throw 'ยังไม่มี PHP — ใช้: aptstack add php <zip>' }
-                Switch-Php -Version $first.Version
+                $c = Get-Config
+                if ($c.phpPrev) { Switch-Php -Version $c.phpPrev -NoRestart:$NoRestart }
+                else {
+                    $first = Resolve-Php $null
+                    if (-not $first) { throw 'ยังไม่มี PHP — ใช้: aptstack add php <zip>' }
+                    Switch-Php -Version $first.Version -NoRestart:$NoRestart
+                }
             }
         }
-        'app'    { if (-not $ver) { throw 'ใช้: aptstack use app <version>' }; Switch-App -Version $ver }
-        'mysql'  { if (-not $ver) { throw 'ใช้: aptstack use mysql <version>' }; Switch-MySql -Version $ver }
-        'apache' { if (-not $ver) { throw 'ใช้: aptstack use apache <version>' }; Switch-Apache -Version $ver }
-        '-'      { $c = Get-Config; if (-not $c.appPrev) { throw 'ยังไม่มีประวัติ — สลับอย่างน้อย 2 ครั้งก่อน' }; Switch-App -Version $c.appPrev }
+        'app'    { if (-not $ver) { throw 'ใช้: aptstack use app <version>' }; Switch-App -Version $ver -NoRestart:$NoRestart }
+        'mysql'  {
+            if ($ver -eq '-') {
+                $c = Get-Config
+                if (-not $c.mysqlPrev) { throw 'ยังไม่มีประวัติ MySQL — สลับ engine อย่างน้อย 2 ครั้งก่อน' }
+                Switch-MySql -Version $c.mysqlPrev -NoRestart:$NoRestart
+            }
+            else {
+                if (-not $ver) { throw 'ใช้: aptstack use mysql <version>' }
+                Switch-MySql -Version $ver -NoRestart:$NoRestart
+            }
+        }
+        'apache' {
+            if ($ver -eq '-') {
+                $c = Get-Config
+                if (-not $c.apachePrev) { throw 'ยังไม่มีประวัติ Apache — สลับ Apache อย่างน้อย 2 ครั้งก่อน' }
+                Switch-Apache -Version $c.apachePrev -NoRestart:$NoRestart
+            }
+            else {
+                if (-not $ver) { throw 'ใช้: aptstack use apache <version>' }
+                Switch-Apache -Version $ver -NoRestart:$NoRestart
+            }
+        }
+        '-'      { $c = Get-Config; if (-not $c.appPrev) { throw 'ยังไม่มีประวัติ — สลับอย่างน้อย 2 ครั้งก่อน' }; Switch-App -Version $c.appPrev -NoRestart:$NoRestart }
         default  {
             $apps = Get-AppVersions | Where-Object { $_.Name -eq $component -or $_.Name -like "$component*" } | Select-Object -Last 1
-            if ($apps) { Switch-App -Version $apps.Name; return }
+            if ($apps) { Switch-App -Version $apps.Name -NoRestart:$NoRestart; return }
             $php = Resolve-Php $component
-            if ($php) { Switch-Php -Version $php.Version; return }
+            if ($php) { Switch-Php -Version $php.Version -NoRestart:$NoRestart; return }
             throw "ไม่รู้จัก '$component' — ไม่ตรงทั้ง app version และ PHP version"
         }
     }
@@ -2625,6 +2749,13 @@ function Cmd-Doctor {
     Write-Head 'ตรวจสุขภาพ + ช่องโหว่ (อ้างอิง security-php.txt)'
     $problems = 0
 
+    # 0) bind address (production ports)
+    $bind = Get-BindAddress $cfg
+    Write-Info "bindAddress: $bind   (http $($cfg.httpPort) / https $($cfg.httpsPort))"
+    if ($bind -notin @('127.0.0.1', '::1')) {
+        Write-Warn2 "bindAddress=$bind — เปิดรับทุก network interface: firewall/authentication เป็นความรับผิดชอบของคุณ (กลับมา loopback: aptstack config bind local)"
+    }
+
     # 1) PHP
     $php = Resolve-Php $cfg.php
     if (-not $php) { Write-Err2 'ยังไม่ได้เลือก PHP'; $problems++ }
@@ -2681,7 +2812,9 @@ function Cmd-Doctor {
             if ($mlNeg) {
                 Write-Warn2 'memory_limit=-1 ค้างอยู่ — ใช้ได้เฉพาะตอนยัง patch ไม่ได้ เสี่ยง DoS ควรคืนเป็น 512M แล้ว restart'
             } else {
-                Write-Ok "patch แล้ว — ไม่ต้องใช้ memory_limit=-1 (ใช้ $(( Select-String -Path $Script:P.PhpIni -Pattern '^\s*memory_limit\s*=' | Select-Object -Last 1).Line.Trim()) จำกัด memory ได้ดีกว่า)"
+                $mlLine = (Select-String -Path $Script:P.PhpIni -Pattern '^\s*memory_limit\s*=' -ErrorAction SilentlyContinue | Select-Object -Last 1).Line
+                $mlText = if ($mlLine) { $mlLine.Trim() } else { 'memory_limit ไม่ได้ตั้งค่า (ยังไม่ start หรือไม่มีใน php.ini)' }
+                Write-Ok "patch แล้ว — ไม่ต้องใช้ memory_limit=-1 (ใช้ $mlText จำกัด memory ได้ดีกว่า)"
             }
         }
     }
@@ -4658,12 +4791,13 @@ $(if($dbStats.Length -gt 0){
     try { Start-Process $OutPath | Out-Null; Write-Info 'เปิดในเบราว์เซอร์ให้แล้ว' } catch { }
 }
 
-function Cmd-Config([string]$what, [string]$val) {
-    # aptstack config                         -> ดูค่า webMode/dbMode/https/port ปัจจุบัน
+function Cmd-Config([string]$what, [string]$val, [string]$third, [string]$fourth) {
+    # aptstack config                         -> ดูค่า webMode/dbMode/https/port/bind ปัจจุบัน
     # aptstack config web apache|builtin|auto -> ตั้ง webMode (HTTPS ใช้ได้กับ apache)
     # aptstack config db internal|external    -> internal = MariaDB ของเรา · external = ยืม XAMPP
     # aptstack config https on|off            -> เปิด/ปิด HTTPS
-    # aptstack config port <http> [db] [https] -> เปลี่ยนพอร์ต
+    # aptstack config port <http> [db] [https] -> เปลี่ยนพอร์ต (https = arg ที่ 5 ของสคริปต์)
+    # aptstack config bind <127.0.0.1|0.0.0.0> -> เลือก bind address (local|all)
     $cfg = Get-Config
     $w = if ($what) { "$what".ToLower() } else { 'status' }
 
@@ -4679,6 +4813,7 @@ function Cmd-Config([string]$what, [string]$val) {
             Write-Host "  httpPort    : $($cfg.httpPort)"
             Write-Host "  dbPort      : $($cfg.dbPort)"
             Write-Host "  httpsPort   : $($cfg.httpsPort)"
+            Write-Host "  bindAddress : $(Get-BindAddress $cfg)  (loopback จนกว่าจะ config bind all)" -ForegroundColor $(if ((Get-BindAddress $cfg) -in @('127.0.0.1', '::1')) { 'Green' } else { 'Yellow' })
             if ($wm -ne 'apache' -and "$($cfg.httpsEnabled)".ToLower() -eq 'true') {
                 Write-Warn2 'httpsEnabled=true แต่ webMode ไม่ใช่ apache — HTTPS จะใช้ไม่ได้'
             }
@@ -4687,6 +4822,7 @@ function Cmd-Config([string]$what, [string]$val) {
             Write-Info 'ตั้ง db  : aptstack config db internal|external'
             Write-Info 'เปิด https: aptstack config https on   (ต้อง webMode=apache)'
             Write-Info 'พอร์ต   : aptstack config port 8077 3307 8443'
+            Write-Info 'bind    : aptstack config bind 127.0.0.1|0.0.0.0   (local|all)'
             Write-Info 'แล้ว: aptstack restart'
         }
         { $_ -in @('web', 'webmode', 'mode') } {
@@ -4762,25 +4898,46 @@ function Cmd-Config([string]$what, [string]$val) {
             }
             Write-Info 'มีผลหลัง: aptstack restart'
         }
+        { $_ -in @('bind', 'bindaddress', 'listen') } {
+            # aptstack config bind <127.0.0.1|0.0.0.0>  (alias: local|all)
+            $v = if ($val) { "$val".Trim().ToLower() } else { '' }
+            if ($v -in @('local', 'loopback', 'lo')) { $v = '127.0.0.1' }
+            elseif ($v -in @('all', 'any', 'lan')) { $v = '0.0.0.0' }
+            if ($v -notin @('127.0.0.1', '0.0.0.0', '::1')) {
+                throw 'ใช้: aptstack config bind <127.0.0.1|0.0.0.0>   (หรือ config bind local|all)'
+            }
+            $cfg = Get-Config
+            $old = Get-BindAddress $cfg
+            $cfg.bindAddress = $v
+            Save-Config $cfg
+            Write-Head "bindAddress: $old -> $v"
+            if ($v -in @('127.0.0.1', '::1')) {
+                Write-Ok 'ผูก loopback เท่านั้น — เข้าได้จากเครื่องนี้ (ลด attack surface)'
+            } else {
+                Write-Warn2 'คำเตือน: 0.0.0.0 เปิดรับทุก network interface — firewall / authentication เป็นความรับผิดชอบของคุณ!'
+                Write-Warn2 'ห้ามใช้ใน production โดยไม่มี firewall + authentication + HTTPS'
+            }
+            Write-Info 'มีผลหลัง: aptstack restart'
+        }
         { $_ -in @('port', 'ports') } {
             # aptstack config port <http> [db] [https]
+            # dispatch: Value=http, Extra=db, Extra2=https
             $http = $val
-            $db = $null; $https = $null
-            if ($Action) { } # unused
-            # extra args: Value=http, need db/https from remaining - use $args not available
-            # dispatch passes only Action,Value,Extra -> port http comes as Value, db as Extra
-            $db = $null
-            if ($Extra) { $db = $Extra }
-            # https port needs another param - read from $Value only for http if single
+            $db = $third
+            $https = $fourth
             if (-not $http) { throw 'ใช้: aptstack config port <httpPort> [dbPort] [httpsPort]' }
+            foreach ($v in @($http, $db, $https)) {
+                if ($v -and $v -notmatch '^\d+$') { throw 'ใช้: aptstack config port <httpPort> [dbPort] [httpsPort] (ต้องเป็นตัวเลข)' }
+            }
             $cfg = Get-Config
             $old = "$($cfg.httpPort)/$($cfg.dbPort)/$($cfg.httpsPort)"
-            if ($http -match '^\d+$') { $cfg.httpPort = [int]$http }
-            if ($db -and $db -match '^\d+$') { $cfg.dbPort = [int]$db }
-            # third value: not easily passed - if Extra looks like https and Value pattern
+            if ($http) { $cfg.httpPort = [int]$http }
+            if ($db) { $cfg.dbPort = [int]$db }
+            if ($https) { $cfg.httpsPort = [int]$https }
             Save-Config $cfg
             Write-Head "port updated"
-            Write-Info "http/db = $($cfg.httpPort)/$($cfg.dbPort) (เดิม $old)"
+            Write-Info "http/db/https = $($cfg.httpPort)/$($cfg.dbPort)/$($cfg.httpsPort) (เดิม $old)"
+            Warn-PrivilegedPort $cfg
             Write-Info 'มีผลหลัง: aptstack restart'
         }
         default {
@@ -4790,6 +4947,7 @@ function Cmd-Config([string]$what, [string]$val) {
                 $cfg.httpPort = [int]$val
                 Save-Config $cfg
                 Write-Ok "httpPort = $val — aptstack restart"
+                Warn-PrivilegedPort $cfg
                 return
             }
             if ($w -in @('dbport', 'mysqlport')) {
@@ -4800,7 +4958,7 @@ function Cmd-Config([string]$what, [string]$val) {
                 Write-Ok "dbPort = $val — aptstack restart (ถ้า external ต้องตรงกับ XAMPP ด้วย)"
                 return
             }
-            throw "ไม่รู้จัก '$w' — ใช้: aptstack config [status|web <mode>|db <mode>|https on|off|http <port>|dbport <port>]"
+            throw "ไม่รู้จัก '$w' — ใช้: aptstack config [status|web <mode>|db <mode>|https on|off|port <http> [db] [https]|bind <127.0.0.1|0.0.0.0>|http <port>|dbport <port>]"
         }
     }
 }
@@ -6821,11 +6979,15 @@ function Cmd-Help {
   aptstack use                     เมนูเลือก (แอป + PHP)
   aptstack use 1.1.0               สลับแอป + restart ให้เอง
   aptstack use 1.0                 ใช้ prefix ได้
-  aptstack use -                   ย้อนกลับตัวก่อนหน้า
-  aptstack next | prev             วนไปตัวถัดไป / ก่อนหน้า
+  aptstack use -                   ย้อนกลับแอปเท่านั้น (app)
+  aptstack use php -               ย้อนกลับ PHP   (หรือ use php <ver เก่า>)
+  aptstack use apache -            ย้อนกลับ Apache
+  aptstack use mysql -             ย้อนกลับ MySQL/MariaDB
+  aptstack next | prev             วนแอปไปตัวถัดไป / ก่อนหน้า
   aptstack use php 8.3.36          สลับ PHP + restart
-  aptstack use apache 2.4.69       สลับ Apache + restart (mod_php)
-  aptstack use mysql 11.4.13       สลับ MySQL/MariaDB (datadir แยกต่อ version)
+  aptstack use apache 2.4.69       สลับ Apache + restart (ต้องเป็น PHP TS สำหรับ mod_php)
+  aptstack use mysql 11.4.13       สลับ engine — datadir ใหม่ = ว่าง! ใช้ migrate ถ้าต้องการข้อมูล
+  docs/PHP-SWITCH-TEST.md          คู่มือเทสต์แอปข้าม 2 PHP version
   aptstack add app [folder|zip]    copy version ใหม่ลง แล้ว use เลย
                                     (ไม่ใส่ path = เมนูเลือกหมายเลข)
   aptstack add apache <ver|zip|url> เพิ่ม Apache (เช่น 2.4.69 — โหลดจาก Apache Lounge ให้เอง) -> stack\apache\
@@ -6843,8 +7005,14 @@ function Cmd-Help {
   aptstack config web apache      ใช้ Apache (HTTPS/vhost ได้)  |  builtin | auto
   aptstack config db internal     MariaDB ใน bundle | external = ยืม MySQL ของ XAMPP
   aptstack config https on|off    เปิด/ปิด HTTPS (ต้อง webMode=apache)
-  aptstack config http <port>     เปลี่ยนพอร์ต HTTP
+  aptstack config port <http> <db> <https>
+                                  เปลี่ยนพอร์ต HTTP/DB/HTTPS (db/https ไม่ใส่ = คงเดิม)
+  aptstack config http <port>     เปลี่ยนพอร์ต HTTP (ตัวย่อของ port <http>)
   aptstack config dbport <port>   เปลี่ยนพอร์ต DB
+  aptstack config bind 127.0.0.1|0.0.0.0
+                                  เลือก address ที่ผูก (default = loopback)
+                                  local = 127.0.0.1 · all = 0.0.0.0 (เปิด LAN — ดูแล firewall/Auth เอง)
+                                  พอร์ต < 1024 ต้องรันเป็น Administrator · ใช้หลังเปลี่ยน: aptstack restart
   "webMode":  "auto"|"apache"|"builtin"
   "dbMode":   "internal"|"external"   external = ยืม MySQL ของ XAMPP
 
@@ -7025,10 +7193,10 @@ switch ($Command.ToLower()) {
         elseif ($Action -eq 'available' -or $Action -eq '-a') { Cmd-ListAvailable $Value }
         else { Cmd-List }
     }
-    'use'         { Cmd-Use $Action $Value }
-    'u'           { Cmd-Use $Action $Value }
-    'next'        { Step-App 1 }
-    'prev'        { Step-App -1 }
+    'use'         { Cmd-Use $Action $Value -NoRestart:$NoRestart }
+    'u'           { Cmd-Use $Action $Value -NoRestart:$NoRestart }
+    'next'        { Step-App 1 -NoRestart:$NoRestart }
+    'prev'        { Step-App -1 -NoRestart:$NoRestart }
     'start'       { Cmd-Start }
     'run'         { Cmd-Run }
     'stop'        { Cmd-Stop $Action }
@@ -7058,7 +7226,7 @@ switch ($Command.ToLower()) {
         Write-Info 'เพิ่ม user     : aptstack db add-user <user> <pass>'
     }
     'dblist'      { Cmd-Db 'list' $Action $Value }
-    'config'      { Cmd-Config $Action $Value }
+    'config'      { Cmd-Config $Action $Value $Extra $Extra2 }
     'samples'     { Cmd-Samples }
     'report'      { Cmd-Report $Action $Value }
     'record'      { Cmd-Record $Action $Value }

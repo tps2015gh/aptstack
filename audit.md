@@ -32,9 +32,9 @@
 | `config\certs\*-key.pem` | สูง | private key ของ TLS |
 | `versions\` (โค้ดแอป) | กลาง | เสิร์ฟผ่าน web root |
 | `stack\` (binary ภายนอก) | กลาง (supply chain) | โหลดจากแหล่งทางการ |
-| `www\` (docroot) | กลาง | HTTP/HTTPS localhost |
+| `www\` (docroot) | กลาง | HTTP/HTTPS localhost (ตั้งแต่ 1.4.0 บังคับ bind loopback ใน template; ก่อนหน้านี้ `webMode=apache` ฟัง `0.0.0.0` = ช่องโหว่จริง) |
 
-**เส้นขอบ:** ภายนอกเข้าถึงได้เฉพาะ `127.0.0.1:8077/8443` (ถ้าเปิด firewall ออก = เปลี่ยนเป็นสาธารณะ)
+**เส้นขอบ:** ภายนอกเข้าถึงได้เฉพาะ `127.0.0.1:8077/8443` — ตั้งแต่ 1.4.0 บังคับ bind loopback ใน template (`Listen 127.0.0.1:{{PORT}}` + `Require local`); ก่อนหน้านี้ `webMode=apache` ฟัง `0.0.0.0` ซึ่งเป็นช่องโหว่จริง — ถ้าเปิด firewall ออก = เปลี่ยนเป็นสาธารณะ
 
 ---
 
@@ -110,7 +110,7 @@ PHP 8.3.36 · ZTS · mysqli/pdo_mysql/curl/gd/openssl/mbstring/intl/zip = loaded
 ```cmd
 aptstack doctor              :: ต้องไม่มี [ERR]
 :: เปลี่ยนรหัสผ่าน DB root แล้วแก้ dbPass ใน config\stack.json
-:: ตั้ง firewall: เปิดเฉพาะ 8077/8443 (ถ้าจำเป็นจริง) — ค่าเริ่มต้น bind localhost
+:: ตั้ง firewall: เปิดเฉพาะ 8077/8443 (ถ้าจำเป็นจริง) — ตั้งแต่ 1.4.0 template บังคับ bind `127.0.0.1`; การเปิดสู่ LAN ใช้ `aptstack config bind 0.0.0.0` แล้ว `aptstack restart` + ตั้ง firewall เอง
 aptstack tls init            :: หรือ tls import cert จริง (ถ้าเปิดออกเน็ต)
 aptstack backup              :: dump ก่อน deploy เสมอ
 aptstack service install && aptstack service start
@@ -133,4 +133,4 @@ aptstack report              :: เก็บ HTML ไว้เป็นหลั
 - ทดสอบบน Win11 เดียว — พฤติกรรมสิทธิ์/firewall บน Windows Server อาจต่าง
 - ไม่ได้ตรวจสอบ supply chain ของ PHP/Apache/MariaDB ระดับ provenance (แค่แนะนำ checksum)
 
-*audit นี้จัดทำจากผลรันจริงระหว่างพัฒนา · อัปเดตล่าสุดพร้อม v1.2.0+*
+*audit นี้จัดทำจากผลรันจริงระหว่างพัฒนา · อัปเดตล่าสุดพร้อม v1.4.0*

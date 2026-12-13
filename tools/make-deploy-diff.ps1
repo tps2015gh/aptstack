@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
   สร้าง diff สำหรับ deploy (copy-paste แบบเลือกไฟล์) ระหว่างสองฝั่ง

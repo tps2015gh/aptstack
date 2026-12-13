@@ -11,7 +11,7 @@
 
 ```cmd
 :: ได้ไฟล์มาจาก GitHub Release แล้ว
-tar -xf aptstack-1.3.0.zip -C D:\
+tar -xf aptstack-1.4.0.zip -C D:\
 cd /d D:\aptstack
 
 aptstack add php 8.3.36        :: เติม URL ทางการให้เอง + โหลด + ติดตั้ง
@@ -39,7 +39,7 @@ aptstack doctor                :: ต้องไม่มี [ERR]
 
 ```cmd
 :: Windows 10/11 มี tar ในตัว (หรือใช้ 7-Zip / Expand-Archive)
-tar -xf aptstack-1.3.0.zip -C D:\
+tar -xf aptstack-1.4.0.zip -C D:\
 cd /d D:\aptstack
 ```
 
@@ -129,6 +129,8 @@ aptstack use php 8.3.36
 aptstack list        :: ดูว่าได้อะไรบ้าง + ที่มา (from:) ของแต่ละตัว
 ```
 
+> ทดสอบแอปเดียวข้าม 2 รุ่น PHP → [PHP-SWITCH-TEST.md](PHP-SWITCH-TEST.md)
+
 ---
 
 ## 3. เริ่มใช้ครั้งแรก
@@ -201,7 +203,7 @@ PHP:
 |---|---|
 | เลือกตรง ๆ | `aptstack use todo-app` |
 | วนดูทีละตัว | `aptstack next` / `aptstack prev` |
-| ย้อนกลับตัวเมื่อกี้ | `aptstack use -` |
+| ย้อนกลับแอปตัวเมื่อกี้ | `aptstack use -` (ย้อนเฉพาะแอป — PHP/MySQL/Apache ใช้ `use php -` / `use mysql -` / `use apache -`) |
 | เมนู (กดเลข) | `aptstack use` |
 
 **หลักการ:** `www\<appAlias>` เป็น **junction** ชี้ไป `versions\<ตัวที่ active>`
@@ -311,6 +313,25 @@ aptstack doctor          :: นับ vhost + บอกบรรทัด hosts 
 
 ---
 
+## 8b. พอร์ต production (80/443)
+
+ค่าเริ่มต้น aptstack ฟังเฉพาะ loopback (`bindAddress=127.0.0.1`, พอร์ต 8077/8443/3307)
+— ไม่เปิดสู่อื่นจนกว่าจะเลือกเองชัดเจน:
+
+```cmd
+aptstack config port 80 3306 443   :: http / db / https (ค่าที่ 3 = httpsPort)
+aptstack config bind 0.0.0.0       :: ฟังทุก interface (alias: all)
+aptstack restart                   :: ใช้พอร์ต + bind ใหม่
+aptstack doctor                    :: รายงาน bind address + เตือนถ้าเป็น 0.0.0.0
+```
+
+- พอร์ต <1024 (80/443) **ต้องสิทธิ์ administrator** บน Windows — CLI เตือนถ้าไม่ได้รัน as admin
+- `0.0.0.0` เปิดทุก interface → ตั้ง **firewall** + **auth** เอง · ห้ามเปิด phpMyAdmin/console โดยไม่มี auth
+- HTTPS ใช้ cert จริง: `aptstack tls import fullchain.pem privkey.pem`
+- กลับไป loopback: `aptstack config bind 127.0.0.1` (alias `local`) แล้ว `aptstack restart`
+
+---
+
 ## 9. ติดตั้งเป็น Windows Service (server จริง)
 
 ```cmd
@@ -339,6 +360,7 @@ aptstack doctor
 
 - โค้ดตัวเก่าอยู่ครบใน `versions\` → rollback เสมอ
 - `datadir` แยกต่อ DB version → สลับ MySQL แล้วข้อมูลไม่ปน
+- ⚠️ `use mysql <ver>` เริ่มด้วย **datadir เปล่า** — ต้องการย้ายข้อมูล: `aptstack backup` แล้ว `aptstack migrate mysql <ver>` · กลับ engine เดิม: `aptstack use mysql <เดิม>`
 
 ---
 
@@ -349,7 +371,8 @@ aptstack init | samples            เตรียมโครงสร้าง
 aptstack add php 8.3.36            โหลด+ติดตั้ง PHP จาก URL ทางการ
 aptstack add app <path|zip> [name] เพิ่มแอป
 aptstack list                      ดูทุกอย่าง + path + ที่มา (from:)
-aptstack use [name|-|php <ver>]    สลับ (เมนู / ระบุ / ย้อนกลับ)
+aptstack use [name|-|php <ver>]    สลับ (เมนู / ระบุ / ย้อนกลับแอป)
+aptstack use php -|mysql -|apache - ย้อน PHP/MySQL/Apache กลับค่าเดิม (use - = เฉพาะแอป)
 aptstack next | prev               วนดูแอป
 aptstack start|stop|restart|status เริ่ม/หยุด/สถานะ (+ health probe)
 aptstack seed                      สร้าง database ตัวอย่าง
@@ -373,7 +396,7 @@ aptstack service install           Windows Service (admin)
 - [ ] `config\stack.json` ตั้ง port/dbMode/webMode ตรง
 - [ ] `aptstack backup` ก่อน deploy
 - [ ] `aptstack service install` + `start`
-- [ ] firewall เปิดเฉพาะที่จำเป็น (ค่าเริ่มต้น bind localhost)
+- [ ] firewall เปิดเฉพาะที่จำเป็น — v1.4.0 Apache/HTTPS **bind เฉพาะ 127.0.0.1 (loopback) โดยค่าเริ่มต้น**; ถ้าจะเปิด 80/443 + `0.0.0.0` ต้อง opt-in: `aptstack config port 80 3306 443` + `aptstack config bind 0.0.0.0` → `aptstack restart` → `aptstack doctor` (พอร์ต <1024 ต้อง admin · ใช้ cert จริง · ตั้ง auth · ห้ามเปิด phpMyAdmin/console ไม่มี auth)
 - [ ] server ไม่มีเน็ต? → [OFFLINE-DEPLOY.md](OFFLINE-DEPLOY.md)
 
 ---

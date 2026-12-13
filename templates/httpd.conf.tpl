@@ -4,11 +4,13 @@
 # แก้ถาวรที่ไฟล์นี้ แล้ว aptstack restart
 #
 # ตัวแปรที่ถูกแทนที่:
-#   {{APACHE_DIR}} {{PHP_DIR}} {{PHP_INI}} {{WWW}} {{LOGS}} {{PORT}}
+#   {{APACHE_DIR}} {{PHP_DIR}} {{PHP_INI}} {{WWW}} {{LOGS}} {{PORT}} {{BIND}} {{REQUIRE}}
 # ==========================================================================
 
 ServerRoot "{{APACHE_DIR}}"
-Listen {{PORT}}
+# 1.4.0: ผูก loopback เป็นค่าเริ่มต้น (ลด attack surface) — ถ้าต้องการเข้าจาก LAN:
+#   aptstack config bind 0.0.0.0   (หรือ aptstack config bind all) แล้ว aptstack restart
+Listen {{BIND}}:{{PORT}}
 ServerName localhost:{{PORT}}
 ServerAdmin admin@localhost
 
@@ -48,7 +50,7 @@ DocumentRoot "{{WWW}}"
     # FollowSymLinks จำเป็น: www\<app> เป็น junction ชี้ไป versions\<ver>
     Options -Indexes +FollowSymLinks
     AllowOverride All
-    Require all granted
+    {{REQUIRE}}
     AcceptPathInfo On
 </Directory>
 
@@ -68,7 +70,7 @@ DocumentRoot "{{WWW}}"
     <Directory "{{WWW}}">
         Options -Indexes +FollowSymLinks
         AllowOverride All
-        Require all granted
+        {{REQUIRE}}
         AcceptPathInfo On
     </Directory>
     ErrorLog  "{{LOGS}}/vhost-default-error.log"

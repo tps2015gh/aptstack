@@ -41,7 +41,7 @@
 | ย้อนกลับ | ❌ | ✅ `use -` | ✅ **ทั้งแอปและ PHP** |
 | **Windows Service** | ❌ | ❌ | ✅ `service install` |
 | ตรวจช่องโหว่ PHP | ❌ | ⚠️ เตือนตอน `list`/`use` | ✅ **`doctor` ตรวจ + fail** |
-| path ตายตัวใน config | ❌ `my.ini` ชี้ `C:\NoteBook1\...` และ `E:\` → **copy ไปเครื่องอื่นพัง** | ⚠️ generate เฉพาะ `php.ini`/`httpd.conf` | ✅ generate ทั้ง `php.ini` + `my.ini` ทุก start |
+| path ตายตัวใน config | ❌ `my.ini` ชี้ path เครื่องเก่าแบบ `C:\SomeOldMachine\...` และ `E:\` → **copy ไปเครื่องอื่นพัง** | ⚠️ generate เฉพาะ `php.ini`/`httpd.conf` | ✅ generate ทั้ง `php.ini` + `my.ini` ทุก start |
 | แยก datadir | ❌ อยู่ในโฟลเดอร์ binary | ✅ `data\mysql-<ver>` | ✅ **`data\<engine>` + `data\dumps`** |
 | config รวมที่เดียว | ❌ กระจาย | ❌ `config.json` + `runtime\` | ✅ **`config\` ทั้งหมด** |
 | ข้อมูลจริงหลุด git | — | — | ✅ `.gitignore` กัน + `doctor` เช็คซ้ำ |

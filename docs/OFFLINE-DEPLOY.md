@@ -81,13 +81,13 @@ tar -tf php-8.3.36-Win32-vs16-x64.zip | findstr php8apache2_4.dll
 **จัดเตรียม 2 อย่าง:**
 
 1. **zip ของ aptstack** — ดาวน์โหลดจาก GitHub Release บนเครื่อง prep
-   (https://github.com/tps2015gh/aptstack/releases) → `aptstack-1.3.0.zip`
+   (https://github.com/tps2015gh/aptstack/releases) → `aptstack-1.4.0.zip`
    (แตกแล้วได้โฟลเดอร์ `aptstack\` พร้อมใช้)
 2. **โฟลเดอร์ staging ของ binary** รวมไฟล์ทั้งหมดในข้อ 1
 
 ```
 D:\staging\
-  aptstack-1.3.0.zip
+  aptstack-1.4.0.zip
   php-8.3.36-Win32-vs16-x64.zip
   httpd-2.4.69-261002-Win64-VS18.zip
   mariadb-11.4.13-winx64.zip
@@ -101,7 +101,7 @@ D:\staging\
 
 ```cmd
 :: 1) แตก aptstack (zip มีโฟลเดอร์บนสุดอยู่แล้ว -> ได้ E:\aptstack\)
-tar -xf D:\staging\aptstack-1.3.0.zip -C E:\
+tar -xf D:\staging\aptstack-1.4.0.zip -C E:\
 cd /d E:\aptstack
 
 :: 2) (ถ้าจำเป็น) ติดตั้ง VC++ runtime
@@ -155,7 +155,7 @@ tar -xf D:\staging\mariadb-11.4.13-winx64.zip -C stack\mysql\
 | **PHP ผิดตัว** | ลืมดู `TS` vs `NTS` → Apache start ไม่ขึ้น (`php8apache2_4.dll` หาย) → `doctor` จะบอก |
 | **VC++ runtime ไม่มี** | Apache Lounge VS18/VS17 ต้องใช้ → เอา `vc_redist_x64.exe` ไปด้วย |
 | **เผลอเอา `.msi` ของ MySQL** | ต้องเป็น **ZIP Archive** ถึงแตกลง `stack\mysql\` ได้ |
-| **datadir ไม่ต้องเอาไป** | `start` จะสร้าง data dir ให้เอง · ถ้ามี dump เดิมให้เอา `*.sql` ไปแล้ว `mysql < dump` |
+| **datadir ไม่ต้องเอาไป** | `use mysql` เริ่มด้วย datadir ว่าง · `start` จะสร้าง data dir ให้เอง · ถ้ามี dump เดิมให้เอา `*.sql` ไป แล้ว `aptstack start` → `aptstack import <file.sql> <dbname>` → `aptstack backup` เพื่อยืนยัน (ห้ามใช้ `mysql < dump` — console ทำให้ภาษาไทยกลายเป็น `???`) |
 | **phpMyAdmin ไม่ได้แถม** | ถ้าต้องการ ให้โหลด `phpMyAdmin-x.y.z-all-languages.zip` บนเครื่อง prep แล้วแตกไป `www\phpmyadmin\` |
 | **checksum ไม่ตรง** | อย่าใช้ไฟล์นั้น — โหลดใหม่บนเครื่อง prep |
 | **อายุ cert** | `tls init` ได้ 365 วัน · ถ้า server ใช้นานเกินให้รันซ้ำ (offline ได้ เพราะใช้ openssl ใน Apache) |
@@ -168,7 +168,7 @@ tar -xf D:\staging\mariadb-11.4.13-winx64.zip -C stack\mysql\
 
 ```cmd
 aptstack add php    http://pkg.internal/apt/php-8.3.36-Win32-vs16-x64.zip
-aptstack add apache http://pkg.internal/apt/httpd-2.4.69-Win64-VS18.zip
+aptstack add apache http://pkg.internal/apt/httpd-2.4.69-261002-Win64-VS18.zip
 aptstack add mysql  http://pkg.internal/apt/mariadb-11.4.13-winx64.zip
 ```
 
@@ -194,7 +194,7 @@ aptstack service start
 - [ ] เปลี่ยนรหัสผ่าน DB root (ค่าเริ่มต้น `root/root`)
 - [ ] `config\stack.json` ตั้ง `dbMode` / port ตรง
 - [ ] hosts file ถ้าใช้ vhost
-- [ ] firewall เปิดเฉพาะ 8077/8443 (ถ้าจำเป็น) — ค่าเริ่มต้น bind localhost
+- [ ] firewall เปิดเฉพาะ 8077/8443 (ถ้าจำเป็น) — ตั้งแต่ v1.4.0 Apache/HTTPS bind `127.0.0.1` เสมอใน template; ถ้าจะเปิดสู่ LAN ใช้ `aptstack config bind 0.0.0.0` แล้ว `aptstack restart` + ตั้ง firewall เอง
 
 ---
 

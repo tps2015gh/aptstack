@@ -7,7 +7,9 @@
 LoadModule ssl_module        "{{APACHE_DIR}}/modules/mod_ssl.so"
 LoadModule socache_shmcb_module "{{APACHE_DIR}}/modules/mod_socache_shmcb.so"
 
-Listen {{HTTPS_PORT}}
+# 1.4.0: ผูก loopback เป็นค่าเริ่มต้น (ลด attack surface) — ถ้าต้องการเข้าจาก LAN:
+#   aptstack config bind 0.0.0.0   (หรือ aptstack config bind all) แล้ว aptstack restart
+Listen {{BIND}}:{{HTTPS_PORT}}
 
 # หมายเหตุ: ไม่กำหนด SSLSessionCache — build นี้ฟ้อง "cache size not numerical"
 # ทุกรูปแบบของ shmcb ปล่อยให้ Apache ใช้ default จะผ่าน syntax และทำงานได้ปกติ
@@ -27,7 +29,7 @@ SSLStrictSNIVHostCheck off
     <Directory "{{WWW}}">
         Options -Indexes +FollowSymLinks
         AllowOverride All
-        Require all granted
+        {{REQUIRE}}
         AcceptPathInfo On
     </Directory>
 
