@@ -1,0 +1,197 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 840" width="1200" height="840" role="img" aria-labelledby="title desc">
+  <title id="title">aptstack architecture — component map</title>
+  <desc id="desc">Component map of aptstack. E: entry points, C: configuration, S: versioned storage, R: runtime, O: outputs. Each box has a short ID for easy reference.</desc>
+
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#64748b"/>
+    </marker>
+    <style>
+      .bg { fill: #f8fafc; }
+      .head { font: 700 26px system-ui, -apple-system, Segoe UI, sans-serif; fill: #0f172a; }
+      .sub { font: 14px system-ui, -apple-system, Segoe UI, sans-serif; fill: #475569; }
+      .band { font: 700 13px system-ui, -apple-system, Segoe UI, sans-serif; fill: #94a3b8; letter-spacing: 1.6px; }
+      .box { rx: 12; ry: 12; stroke-width: 1.5; }
+      .t { font: 600 14px system-ui, -apple-system, Segoe UI, sans-serif; fill: #0f172a; }
+      .ts { font: 12px system-ui, -apple-system, Segoe UI, sans-serif; fill: #475569; }
+      .code { font: 11.5px ui-monospace, SFMono-Regular, Consolas, monospace; fill: #334155; }
+      .id { font: 700 11px ui-monospace, SFMono-Regular, Consolas, monospace; fill: #1d4ed8; }
+      .arr { stroke: #64748b; stroke-width: 1.8; fill: none; marker-end: url(#arrow); }
+      .dash { stroke: #94a3b8; stroke-width: 1.6; fill: none; stroke-dasharray: 5 4; marker-end: url(#arrow); }
+      .cli { fill: #dbeafe; stroke: #3b82f6; }
+      .cfg { fill: #ede9fe; stroke: #8b5cf6; }
+      .store { fill: #ccfbf1; stroke: #14b8a6; }
+      .run { fill: #dcfce7; stroke: #22c55e; }
+      .out { fill: #fef3c7; stroke: #f59e0b; }
+      .warn { fill: #fee2e2; stroke: #ef4444; }
+    </style>
+  </defs>
+
+  <rect class="bg" width="1200" height="840" rx="16"/>
+
+  <!-- header -->
+  <text class="head" x="40" y="48">aptstack — portable Windows PHP + MariaDB stack</text>
+  <text class="sub" x="40" y="72">Component map · IDs in blue (E/C/S/R/O) are used in the README reference table</text>
+
+  <!-- band labels -->
+  <text class="band" x="40" y="112">E — ENTRY</text>
+  <text class="band" x="270" y="112">C — CONFIG</text>
+  <text class="band" x="510" y="112">S — STORAGE (per version)</text>
+  <text class="band" x="770" y="112">R — RUNTIME</text>
+  <text class="band" x="1010" y="112">O — OUTPUT</text>
+
+  <!-- ENTRY -->
+  <rect class="box cli" x="40" y="126" width="190" height="62"/>
+  <text class="t" x="56" y="150"><tspan class="id">[E1]</tspan> aptstack.cmd / as.cmd</text>
+  <text class="ts" x="56" y="170">PowerShell entry wrapper</text>
+
+  <rect class="box cli" x="40" y="204" width="190" height="86"/>
+  <text class="t" x="56" y="228"><tspan class="id">[E2]</tspan> aptstack.ps1</text>
+  <text class="code" x="56" y="250">add · use · next/prev · start</text>
+  <text class="code" x="56" y="267">doctor · backup · migrate</text>
+  <text class="code" x="56" y="284">config bind/port · dist · update</text>
+
+  <rect class="box cli" x="40" y="306" width="190" height="76"/>
+  <text class="t" x="56" y="330"><tspan class="id">[E3]</tspan> Windows Service</text>
+  <text class="code" x="56" y="352">service.ps1 → AptStackService.cs</text>
+  <text class="ts" x="56" y="370">supervises the runner process</text>
+
+  <!-- CONFIG -->
+  <rect class="box cfg" x="270" y="126" width="200" height="96"/>
+  <text class="t" x="286" y="150"><tspan class="id">[C1]</tspan> config/stack.json</text>
+  <text class="code" x="286" y="172">app / php / apache / mysql</text>
+  <text class="code" x="286" y="189">*Prev — rollback history</text>
+  <text class="code" x="286" y="206">bindAddress · ports · webMode</text>
+
+  <rect class="box cfg" x="270" y="238" width="200" height="96"/>
+  <text class="t" x="286" y="262"><tspan class="id">[C2]</tspan> templates/</text>
+  <text class="code" x="286" y="284">httpd.conf.tpl · ssl.conf.tpl</text>
+  <text class="code" x="286" y="301">my.ini.tpl · php-*.ini</text>
+  <text class="ts" x="286" y="320">source of truth — never edit generated</text>
+
+  <rect class="box cfg" x="270" y="350" width="200" height="82"/>
+  <text class="t" x="286" y="374"><tspan class="id">[C3]</tspan> config/ generated</text>
+  <text class="code" x="286" y="396">php.ini · my.ini · httpd.conf</text>
+  <text class="ts" x="286" y="416">regenerated on every start</text>
+
+  <!-- STORAGE -->
+  <rect class="box store" x="510" y="126" width="220" height="78"/>
+  <text class="t" x="526" y="150"><tspan class="id">[S1]</tspan> stack/php/&lt;ver&gt;</text>
+  <text class="ts" x="526" y="172">TS (mod_php) or NTS (builtin)</text>
+  <text class="code" x="526" y="190">add php · use php [ - ]</text>
+
+  <rect class="box store" x="510" y="220" width="220" height="78"/>
+  <text class="t" x="526" y="244"><tspan class="id">[S2]</tspan> stack/apache/&lt;ver&gt;</text>
+  <text class="ts" x="526" y="266">httpd binary + mod_php DLL</text>
+  <text class="code" x="526" y="284">use apache [ - ]</text>
+
+  <rect class="box store" x="510" y="314" width="220" height="78"/>
+  <text class="t" x="526" y="338"><tspan class="id">[S3]</tspan> stack/mysql/&lt;engine&gt;</text>
+  <text class="ts" x="526" y="360">MariaDB binary per engine</text>
+  <text class="code" x="526" y="378">use mysql [ - ] · migrate</text>
+
+  <rect class="box store" x="510" y="408" width="220" height="78"/>
+  <text class="t" x="526" y="432"><tspan class="id">[S4]</tspan> versions/&lt;app-ver&gt;</text>
+  <text class="code" x="526" y="454"><tspan class="id">[S6]</tspan> www/app junction → active</text>
+  <text class="ts" x="526" y="472">app source untouched by switch</text>
+
+  <rect class="box store" x="510" y="502" width="220" height="78"/>
+  <text class="t" x="526" y="526"><tspan class="id">[S5]</tspan> data/&lt;engine&gt;/</text>
+  <text class="ts" x="526" y="548">separate datadir per engine</text>
+  <text class="code" x="526" y="566">backup → migrate → restore</text>
+
+  <!-- RUNTIME -->
+  <rect class="box run" x="770" y="126" width="210" height="90"/>
+  <text class="t" x="786" y="150"><tspan class="id">[R1]</tspan> PHP built-in server</text>
+  <text class="code" x="786" y="172">127.0.0.1:8077 (dev)</text>
+  <text class="ts" x="786" y="192">single-threaded, no TLS</text>
+
+  <rect class="box run" x="770" y="232" width="210" height="90"/>
+  <text class="t" x="786" y="256"><tspan class="id">[R2]</tspan> Apache + mod_php</text>
+  <text class="code" x="786" y="278">bindAddress:port (80/443)</text>
+  <text class="ts" x="786" y="298">Require local by default</text>
+
+  <rect class="box run" x="770" y="338" width="210" height="90"/>
+  <text class="t" x="786" y="362"><tspan class="id">[R3]</tspan> MariaDB</text>
+  <text class="code" x="786" y="384">127.0.0.1:3306/3307</text>
+  <text class="ts" x="786" y="404">local_infile=0 · separate datadir</text>
+
+  <rect class="box run" x="770" y="444" width="210" height="82"/>
+  <text class="t" x="786" y="468"><tspan class="id">[R4]</tspan> Web console</text>
+  <text class="code" x="786" y="490">/aptstack-console/</text>
+  <text class="ts" x="786" y="508">PHP security floor enforced</text>
+
+  <rect class="box warn" x="770" y="542" width="210" height="62"/>
+  <text class="t" x="786" y="566"><tspan class="id">[R5]</tspan> nginx proxy</text>
+  <text class="ts" x="786" y="586">planned — issue #20, not implemented</text>
+
+  <!-- OUTPUT -->
+  <rect class="box out" x="1010" y="126" width="150" height="90"/>
+  <text class="t" x="1026" y="150"><tspan class="id">[O1]</tspan> HTML report</text>
+  <text class="ts" x="1026" y="172">Thai, self-contained</text>
+  <text class="code" x="1026" y="192">latest.html</text>
+
+  <rect class="box out" x="1010" y="232" width="150" height="90"/>
+  <text class="t" x="1026" y="256"><tspan class="id">[O2]</tspan> JSON sidecar</text>
+  <text class="ts" x="1026" y="278">raw inventory data</text>
+  <text class="code" x="1026" y="298">latest.json</text>
+
+  <rect class="box out" x="1010" y="338" width="150" height="90"/>
+  <text class="t" x="1026" y="362"><tspan class="id">[O3]</tspan> doctor gate</text>
+  <text class="ts" x="1026" y="384">fails on EOL/unpatched PHP</text>
+  <text class="ts" x="1026" y="404">reports bind address</text>
+
+  <!-- arrows : entry -> config -->
+  <path class="arr" d="M 230 247 C 250 247 250 174 270 174"/>
+  <path class="arr" d="M 230 344 C 250 344 250 286 270 286"/>
+  <path class="arr" d="M 230 390 C 250 390 250 398 270 398"/>
+
+  <!-- config -> generated -> runtime -->
+  <path class="arr" d="M 370 222 L 370 238"/>
+  <path class="arr" d="M 470 174 C 620 74 700 110 770 160"/>
+  <path class="arr" d="M 470 286 C 620 286 700 280 770 280"/>
+  <path class="arr" d="M 470 398 C 620 398 700 383 770 383"/>
+  <path class="arr" d="M 470 412 C 620 412 700 480 770 480"/>
+
+  <!-- storage -> runtime -->
+  <path class="dash" d="M 730 165 L 770 165"/>
+  <path class="dash" d="M 730 259 L 770 259"/>
+  <path class="dash" d="M 730 353 L 770 353"/>
+  <path class="dash" d="M 730 447 L 770 447"/>
+
+  <!-- version chain -->
+  <path class="arr" d="M 620 204 L 620 220"/>
+  <path class="arr" d="M 620 298 L 620 314"/>
+  <path class="arr" d="M 620 392 L 620 408"/>
+  <path class="arr" d="M 620 486 L 620 502"/>
+
+  <!-- runtime -> output -->
+  <path class="arr" d="M 980 171 C 995 171 995 171 1010 171"/>
+  <path class="arr" d="M 980 277 C 995 277 995 277 1010 277"/>
+  <path class="arr" d="M 980 383 C 995 383 995 383 1010 383"/>
+
+  <!-- service supervision -->
+  <path class="dash" d="M 230 344 C 340 344 350 86 470 86 C 600 86 700 86 875 86 C 950 86 980 120 980 160"/>
+
+  <!-- bottom notes -->
+  <rect x="40" y="600" width="700" height="196" rx="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+  <text class="t" x="60" y="628">Core flow — swap a version, keep everything else</text>
+  <text class="code" x="60" y="656">E2 → C1(*Prev) → S1/S2/S3 → S6 junction → R1/R2 restart → O3 doctor</text>
+  <text class="code" x="60" y="680">rollback: use php - / use mysql - / use apache -  reads *Prev from C1</text>
+  <text class="ts" x="60" y="708">S4 app source, S5 datadir and C3 generated config stay in place</text>
+  <text class="t" x="60" y="742">Security defaults (v1.4.x)</text>
+  <text class="ts" x="60" y="766">loopback bind by default · opt-in with config bind 0.0.0.0 + restart · 80/443 need admin rights</text>
+  <text class="ts" x="60" y="786">R4 refuses unpatched / EOL PHP · O3 fails instead of warning</text>
+
+  <text class="sub" x="1010" y="690">Legend</text>
+  <rect class="box cli" x="1010" y="704" width="16" height="16"/>
+  <text class="ts" x="1034" y="717">E — entry</text>
+  <rect class="box cfg" x="1010" y="728" width="16" height="16"/>
+  <text class="ts" x="1034" y="741">C — config</text>
+  <rect class="box store" x="1010" y="752" width="16" height="16"/>
+  <text class="ts" x="1034" y="765">S — storage</text>
+  <rect class="box run" x="1010" y="776" width="16" height="16"/>
+  <text class="ts" x="1034" y="789">R — runtime</text>
+  <rect class="box out" x="1010" y="800" width="16" height="16"/>
+  <text class="ts" x="1034" y="813">O — output</text>
+</svg>

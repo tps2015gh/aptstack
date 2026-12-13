@@ -28,6 +28,40 @@ devstack does not have: **app-version switching** and **Windows Service install*
 - **Security by default.** `aptstack doctor` checks against the PHP RCE advisory
   (`8.5.12 / 8.4.27 / 8.3.36 / 8.2.35` minimum; `≤8.1` is EOL) and confirms hardening is applied.
 
+---
+
+## Architecture / component map
+
+![aptstack architecture — component map](docs/architecture.svg)
+
+Every box in the diagram has a short **component ID** (shown in blue). Use these IDs in
+issues and discussions — e.g. *"the S6 junction still points at the old version"*.
+
+| ID | Component | What it is |
+|---|---|---|
+| **E1** | `aptstack.cmd` / `as.cmd` | Windows entry wrappers (call the PowerShell CLI) |
+| **E2** | `aptstack.ps1` | Main CLI + menu: `add`, `use`, `next/prev`, `start`, `doctor`, `config …` |
+| **E3** | Windows Service | `service.ps1` + `service/AptStackService.cs` supervise the runner |
+| **C1** | `config/stack.json` | Central state: active versions, `bindAddress`, ports, `webMode`, and `*Prev` rollback history |
+| **C2** | `templates/` | Editable source of truth (`httpd.conf.tpl`, `ssl.conf.tpl`, `my.ini.tpl`, `php-*.ini`) |
+| **C3** | generated `config/` | `php.ini`, `my.ini`, `httpd.conf` — regenerated on every start |
+| **S1** | `stack/php/<ver>` | PHP binaries (Thread Safe for mod_php, NTS for builtin) |
+| **S2** | `stack/apache/<ver>` | Apache binaries + mod_php DLL |
+| **S3** | `stack/mysql/<engine>` | MariaDB binaries, one folder per engine |
+| **S4** | `versions/<app-ver>` | App source code — never touched by a version switch |
+| **S5** | `data/<engine>/` | Separate datadir per engine (use `backup` → `migrate` to move data) |
+| **S6** | `www/app` junction | The docroot pointer → `versions/<active>`; repointed by `use` |
+| **R1** | PHP built-in server | Dev listener, `127.0.0.1:8077`, no TLS |
+| **R2** | Apache + mod_php | Production listener, `bindAddress:port` (80/443 possible) |
+| **R3** | MariaDB | Database listener, loopback by default |
+| **R4** | Web console | `/aptstack-console/`, loopback gate + PHP security floor |
+| **R5** | nginx proxy | Planned — issue #20, **not** implemented |
+| **O1** | HTML report | Self-contained Thai report (`latest.html`) |
+| **O2** | JSON sidecar | Raw inventory data (`latest.json`) |
+| **O3** | `doctor` gate | Fails on EOL/unpatched PHP; reports bind address |
+
+---
+
 ## Quick start
 
 ```cmd
