@@ -818,19 +818,31 @@ function Write-PortOwner($owner, [string]$Label) {
 
 # --------------------------------------------------------------- health probe
 # ไม่รอแบบ blind (พอร์ตเปิด = จบ) -> ยิง HTTP จริงจนกว่าจะตอบ
+# 1.4.1: 401/403 (ต้อง login) ยังถือว่า healthy แต่ 404/5xx = unhealthy —
+#        ไม่งั้น PHP fatal error (500) ตอนเทสต์ข้าม version จะถูก report ว่า OK
+function Get-ProbeHealth([int]$Code) {
+    if ($Code -ge 200 -and $Code -lt 400) { return $true }
+    if ($Code -eq 401 -or $Code -eq 403) { return $true }
+    return $false
+}
+
 function Invoke-HttpProbe([string]$Url, [int]$TimeoutSec = 5) {
     # หมายเหตุ: ห้ามใช้ ServerCertificateValidationCallback เพื่อปลด cert check
     # ผลทดสอบจริงบน PS 5.1 → ใส่ callback แล้วได้ UntrustedRoot สลับไปมา (แย่กว่าเดิม)
     # วิธีที่ work จริงคือ "ใส่ cert เข้า Trusted Root" (ดู Add-CertTrust / aptstack tls init)
     try {
         $r = Invoke-WebRequest -Uri $Url -UseBasicParsing -TimeoutSec $TimeoutSec -MaximumRedirection 5
-        return [pscustomobject]@{ Ok = $true; Url = $Url; Status = [int]$r.StatusCode; Bytes = [int]$r.RawContentLength; Error = ''; Ms = 0 }
+        $status = [int]$r.StatusCode
+        $ok = Get-ProbeHealth $status
+        $err = if ($ok) { '' } else { "HTTP $status — app ตอบ error (404/5xx) — ดู logs\php-error.log / logs\apache-error.log" }
+        return [pscustomobject]@{ Ok = $ok; Url = $Url; Status = $status; Bytes = [int]$r.RawContentLength; Error = $err; Ms = 0 }
     } catch {
         $code = 0
         try { if ($_.Exception.Response) { $code = [int]$_.Exception.Response.StatusCode } } catch { }
-        # server ตอบแล้ว (401/403/404 ก็ตาม) = ถือว่า healthy
         if ($code -gt 0) {
-            return [pscustomobject]@{ Ok = $true; Url = $Url; Status = $code; Bytes = 0; Error = ''; Ms = 0 }
+            $ok = Get-ProbeHealth $code
+            $err = if ($ok) { '' } else { "HTTP $code — app ตอบ error (404/5xx) — ดู logs\php-error.log / logs\apache-error.log" }
+            return [pscustomobject]@{ Ok = $ok; Url = $Url; Status = $code; Bytes = 0; Error = $err; Ms = 0 }
         }
         $msg = "$($_.Exception.Message)"
         $inner = $_.Exception.InnerException

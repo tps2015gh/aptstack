@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.4.1 — 2026-12-14
+
+### Fixed — issue #11 (blocked the cross-version PHP test flow)
+
+- `Invoke-HttpProbe` no longer treats every HTTP response as healthy. 2xx/3xx (and 401/403,
+  which only mean "login required") are still healthy, but **404/5xx are now unhealthy**:
+  `Wait-Healthy`, `start`, `restart` and `doctor` report the status code instead of a green
+  "OK". A PHP fatal error on the newly selected PHP version is therefore visible immediately.
+- Added `Get-ProbeHealth` as the single source of truth for this classification.
+
 ## 1.4.0 — 2026-12-14
 
 ### Fixed — audit issues #1-#4, #8, #16, #17
