@@ -97,6 +97,53 @@ function Write-Warn2($t){ Write-Host "  [WARN] $t" -ForegroundColor Yellow }
 function Write-Err2($t) { Write-Host "  [ERR]  $t" -ForegroundColor Red }
 function Write-Info($t) { Write-Host "         $t" -ForegroundColor Gray }
 
+# ---------------------------------------------------------------- quoting / paths
+function Quote-Arg([string]$s) {
+    # quote 1 อาร์กิวเมนต์ให้ Windows CommandLineToArgvW (Start-Process -ArgumentList ต่อด้วยช่องไฟ)
+    # กัน path/รหัสผ่านที่มีช่องไฟแตก (issue #40)
+    $v = "$s"
+    if ($v -ne '' -and $v -notmatch '[\s"]') { return $v }
+    $sb = New-Object System.Text.StringBuilder
+    [void]$sb.Append('"')
+    $bs = 0
+    foreach ($ch in $v.ToCharArray()) {
+        if ($ch -eq '\') { $bs++; continue }
+        if ($ch -eq '"') {
+            [void]$sb.Append(('\' * (2 * $bs + 1)) + '"')
+            $bs = 0
+            continue
+        }
+        if ($bs -gt 0) { [void]$sb.Append('\' * $bs); $bs = 0 }
+        [void]$sb.Append($ch)
+    }
+    if ($bs -gt 0) { [void]$sb.Append('\' * (2 * $bs)) }
+    [void]$sb.Append('"')
+    return $sb.ToString()
+}
+
+function Quote-ArgList([string[]]$List) {
+    return @($List | ForEach-Object { Quote-Arg "$_" })
+}
+
+function Test-AbsolutePath([string]$p) {
+    # รองรับทั้ง drive letter (C:\...) และ UNC (\\server\share\...) (issue #43)
+    $v = "$p".Trim().Trim('"')
+    return ($v -match '^[A-Za-z]:[\\/]' -or $v -match '^\\\\[^\\/]+[\\/][^\\/]+')
+}
+
+function Guard-LocalPath([string]$p, [string]$what = 'path') {
+    if ("$p" -match '(^|[\\/])\.\.([\\/]|$)') { throw "$what ไม่ถูกต้อง (มี .. traversal): $p" }
+}
+
+function Resolve-InputPath([string]$p, [string]$base = '') {
+    # absolute (drive/UNC) -> ใช้ตรง ๆ ; relative -> เทียบกับ base หรือ Root ของ bundle
+    $v = "$p".Trim().Trim('"')
+    if ([string]::IsNullOrWhiteSpace($v)) { return $base }
+    if (Test-AbsolutePath $v) { Guard-LocalPath $v 'path'; return $v }
+    $b = if ($base) { $base } else { $Root }
+    return (Join-Path $b $v)
+}
+
 function Ensure-Dirs {
     foreach ($k in @('Stack', 'PhpRoot', 'MySqlRoot', 'ApacheRoot', 'Versions', 'Www', 'Data', 'Dumps', 'ConfigDir', 'Certs', 'Runtime', 'Pids', 'Sessions', 'Tmp', 'Logs', 'Templates', 'Downloads')) {
         $p = $Script:P[$k]
@@ -216,9 +263,18 @@ function Get-CurrentAppName {
     return $cfg.app
 }
 
-function Get-NextAppName([string]$fromName) {
+function Get-VersionFromName([string]$name, [string]$fallback = '') {
+    # ดึงเฉพาะเลขเวอร์ชันจากชื่อโฟลเดอร์ (todo-1.2.1 -> 1.2.1, 1.2.1 -> 1.2.1)
+    $n = "$name"
+    if ($n -match '^(?:.+?[-_]v?)?(\d+(?:\.\d+)+)$') { return $Matches[1] }
+    return $fallback
+}
+
+function Get-NextAppName([string]$fromName, [string]$targetRoot = '') {
     # สร้างชื่อเวอร์ชันถัดไปโดยคงชื่อหลักไว้ (เปลี่ยนเฉพาะเลข version)
     #   1.0 -> 1.1 · todo-1.2.0 -> todo-1.2.1 · my-app -> my-app-1
+    # $targetRoot = versions\ (app) หรือ data\ (clone mysql) — กันชนกับปลายทางจริง (issue #42)
+    $checkRoot = if ($targetRoot) { $targetRoot } else { $Script:P.Versions }
     if ([string]::IsNullOrWhiteSpace($fromName)) { return 'app-1' }
     $next = $null
     if ($fromName -match '^\d+(?:\.\d+)*$') {
@@ -236,9 +292,9 @@ function Get-NextAppName([string]$fromName) {
     }
     else { $next = "$fromName-1" }
 
-    # ชนโฟลเดอร์เดิม -> bump ต่อ
+    # ชนโฟลเดอร์เดิมใน root ปลายทาง -> bump ต่อ
     $guard = 0
-    while ((Test-Path (Join-Path $Script:P.Versions $next)) -and $guard -lt 999) {
+    while ((Test-Path (Join-Path $checkRoot $next)) -and $guard -lt 999) {
         $guard++
         if ($next -match '^(.+?)([-_])(v?)(\d+(?:\.\d+)*)$') {
             $prefix = $Matches[1]; $sep = $Matches[2]; $vtag = $Matches[3]; $ver = $Matches[4]
@@ -246,6 +302,12 @@ function Get-NextAppName([string]$fromName) {
             $n = 0; [void][int]::TryParse($vp[-1], [ref]$n)
             $vp[-1] = "$($n + 1)"
             $next = "$prefix$sep$vtag$($vp -join '.')"
+        }
+        elseif ($next -match '^\d+(?:\.\d+)*$') {
+            $vp = @($next -split '\.')
+            $n = 0; [void][int]::TryParse($vp[-1], [ref]$n)
+            $vp[-1] = "$($n + 1)"
+            $next = $vp -join '.'
         }
         elseif ($next -match '^(.*)-(\d+)$') {
             $n = 0; [void][int]::TryParse($Matches[2], [ref]$n)
@@ -317,7 +379,7 @@ function Select-CloneMysqlSource {
     Write-Host '  เลือก datadir ต้นทางที่จะ clone' -ForegroundColor Cyan
     Write-Host ''
     for ($i = 0; $i -lt $items.Count; $i++) {
-        $preview = Get-NextAppName $items[$i].Name
+        $preview = Get-NextAppName $items[$i].Name $Script:P.Data
         Write-Host ("   {0}) {1,-36} -> {2}" -f ($i + 1), $items[$i].Name, $preview)
         Write-Host ("       {0}" -f $items[$i].Path) -ForegroundColor DarkGray
     }
@@ -458,8 +520,7 @@ function Resolve-WebMode($cfg, $php, $apache) {
 
 function Resolve-CertPath([string]$p) {
     if ([string]::IsNullOrWhiteSpace($p)) { return '' }
-    if ($p -match '^[A-Za-z]:[\\/]') { return $p }
-    return (Join-Path $Root $p)
+    return (Resolve-InputPath $p)
 }
 
 function Get-BindAddress($cfg) {
@@ -1021,6 +1082,37 @@ function Cmd-Ports([string]$what) {
 }
 
 # ---------------------------------------------------------------- db helpers
+function New-MyDefaultsFile([string]$User, [string]$Pass, [string]$Tag = 'mysql') {
+    # เก็บ credential ใน --defaults-extra-file ชั่วคราว สิทธิ์เฉพาะผู้ใช้ปัจจุบัน
+    # -> ไม่โผล่ "-p<password>" ใน process list และไม่แตกเมื่อรหัสผ่านมีช่องไฟ (issue #44)
+    Ensure-Dirs
+    $path = Join-Path $Script:P.Tmp ("my-$Tag-" + [Guid]::NewGuid().ToString('N') + '.cnf')
+    $text = "[client]`r`nuser=$User`r`n"
+    if ($null -ne $Pass -and "$Pass" -ne '') { $text += "password=$Pass`r`n" }
+    Write-Utf8NoBom $path $text
+    if ($IsWindows -or $env:OS -eq 'Windows_NT') {
+        try {
+            $me = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+            & icacls.exe $path /inheritance:r /grant:r "${me}:(F)" 2>$null | Out-Null
+        } catch { }
+    } else {
+        try { & chmod 600 $path 2>$null | Out-Null } catch { }
+    }
+    return $path
+}
+
+function Remove-MyDefaultsFile([string]$path) {
+    if ($path -and (Test-Path -LiteralPath $path)) {
+        try { Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue } catch { }
+    }
+}
+
+function New-MyClientArgs([string]$User, [string]$Pass, [string]$Tag = 'mysql') {
+    # --defaults-extra-file ต้องเป็นอาร์กิวเมนต์ตัวแรกเสมอ
+    $cnf = New-MyDefaultsFile $User $Pass $Tag
+    return [pscustomobject]@{ Args = @("--defaults-extra-file=$cnf"); Cnf = $cnf }
+}
+
 function Get-DbAdmin($mysqlHit) {
     foreach ($n in @('bin\mariadb-admin.exe', 'bin\mysqladmin.exe')) {
         $p = Join-Path $mysqlHit.Dir $n
@@ -1035,11 +1127,12 @@ function Invoke-DbAdmin($mysqlHit, $argList) {
     $adm = Get-DbAdmin $mysqlHit
     if (-not $adm) { return $false }
     $cfg = Get-Config
-    $a = @('--skip-ssl', '-u', $cfg.dbUser, "-p$($cfg.dbPass)", '-h', '127.0.0.1', '-P', "$($cfg.dbPort)", '--protocol=tcp') + $argList
+    $auth = New-MyClientArgs $cfg.dbUser $cfg.dbPass 'dbadmin'
     try {
-        $out = & $adm $a 2>&1
+        $a = $auth.Args + @('--skip-ssl', '-h', '127.0.0.1', '-P', "$($cfg.dbPort)", '--protocol=tcp') + $argList
+        $out = & $adm @a 2>&1
         return ($LASTEXITCODE -eq 0)
-    } catch { return $false }
+    } catch { return $false } finally { Remove-MyDefaultsFile $auth.Cnf }
 }
 
 # ---------------------------------------------------------------- start / stop
@@ -1085,7 +1178,7 @@ function Start-Db($cfg) {
             if ($installDb) {
                 $ida = @("-d$datadir")
                 if ($cfg.dbPass) { $ida += "-p$($cfg.dbPass)" }   # MariaDB ต้องติดกัน: -proot ไม่ใช่ -p root
-                $p = Start-Process -FilePath $installDb -ArgumentList $ida -Wait -PassThru -NoNewWindow `
+                $p = Start-Process -FilePath $installDb -ArgumentList (Quote-ArgList $ida) -Wait -PassThru -NoNewWindow `
                     -RedirectStandardOutput (Join-Path $Script:P.Tmp 'install-db-out.txt') `
                     -RedirectStandardError  (Join-Path $Script:P.Tmp 'install-db-err.txt')
                 if ($p.ExitCode -ne 0 -or -not (Test-Path (Join-Path $datadir 'mysql'))) {
@@ -1096,7 +1189,7 @@ function Start-Db($cfg) {
                 }
             } else {
                 $args = @('--initialize-insecure', "--datadir=$datadir", "--basedir=$($hit.Dir)")
-                $p = Start-Process -FilePath $hit.Daemon -ArgumentList $args -Wait -PassThru -NoNewWindow
+                $p = Start-Process -FilePath $hit.Daemon -ArgumentList (Quote-ArgList $args) -Wait -PassThru -NoNewWindow
                 if ($p.ExitCode -ne 0) { Write-Err2 "mysqld --initialize ล้มเหลว (exit $($p.ExitCode))"; return $false }
             }
         } finally { $ErrorActionPreference = $oldEap }
@@ -1104,7 +1197,7 @@ function Start-Db($cfg) {
     }
 
     $ini = New-MyIni $cfg $hit
-    $p = Start-Process -FilePath $hit.Daemon -ArgumentList @("--defaults-file=$ini") -PassThru -WindowStyle Hidden
+    $p = Start-Process -FilePath $hit.Daemon -ArgumentList (Quote-ArgList @("--defaults-file=$ini")) -PassThru -WindowStyle Hidden
     Set-Pid 'mysql' $p.Id
 
     # health probe: พอร์ตเปิดแล้วต้อง "ping ผ่าน client ได้จริง" ไม่ใช่แค่รอพอร์ต
@@ -1156,7 +1249,7 @@ function Start-Web($cfg) {
         # native โปรแกรมเขียนลง stderr -> ต้องหยุด EAP=Stop ไม่งั้นโยน exception แทนที่จะรายงานสวยๆ
         $oldEap = $ErrorActionPreference
         $ErrorActionPreference = 'Continue'
-        try { $syntax = & $apache.Httpd -f $conf -t 2>&1 } catch { $syntax = @("$($_.Exception.Message)") }
+        try { $syntax = & $apache.Httpd -f "$conf" -t 2>&1 } catch { $syntax = @("$($_.Exception.Message)") }
         $httpdCode = $LASTEXITCODE
         $ErrorActionPreference = $oldEap
         if ($httpdCode -ne 0) {
@@ -1170,7 +1263,7 @@ function Start-Web($cfg) {
         $oldPath = $env:PATH
         $env:PATH = "$($php.Dir);$oldPath"
         try {
-            $p = Start-Process -FilePath $apache.Httpd -ArgumentList @('-f', $conf) -PassThru -WindowStyle Hidden
+            $p = Start-Process -FilePath $apache.Httpd -ArgumentList (Quote-ArgList @('-f', $conf)) -PassThru -WindowStyle Hidden
         } finally {
             $env:PATH = $oldPath
         }
@@ -1197,7 +1290,7 @@ function Start-Web($cfg) {
     $argList = @('-c', $ini, '-S', "$(Get-BindListen $cfg):$($cfg.httpPort)", '-t', $Script:P.Www)
     if (Test-Path $router) { $argList += $router }
 
-    $p = Start-Process -FilePath $php.Exe -ArgumentList $argList -PassThru -WindowStyle Hidden
+    $p = Start-Process -FilePath $php.Exe -ArgumentList (Quote-ArgList $argList) -PassThru -WindowStyle Hidden
     Set-Pid 'web' $p.Id
     $h = Wait-Healthy -Port $cfg.httpPort -Path '/' -Seconds 20
     if (-not $h.Ok) {
@@ -1804,7 +1897,7 @@ function Get-DownloadedZip($source) {
                 $err = "$($_.Exception.Message)"
                 $ok = $false
                 if (Get-Command curl.exe -ErrorAction SilentlyContinue) {
-                    $p = Start-Process -FilePath 'curl.exe' -ArgumentList @('-sL', '--fail', '--max-time', '600', '-A', 'aptstack', "`"$source`"", '-o', "`"$zip`"") -Wait -PassThru -NoNewWindow
+                    $p = Start-Process -FilePath 'curl.exe' -ArgumentList (Quote-ArgList @('-sL', '--fail', '--max-time', '600', '-A', 'aptstack', "$source", '-o', "$zip")) -Wait -PassThru -NoNewWindow
                     if ($p.ExitCode -eq 0 -and (Test-Path $zip) -and ((Get-Item $zip -ErrorAction SilentlyContinue).Length -gt 0)) { $ok = $true }
                 }
                 if (-not $ok) {
@@ -1825,7 +1918,7 @@ function Get-WebText([string]$Uri) {
     if (Get-Command curl.exe -ErrorAction SilentlyContinue) {
         $tmp = Join-Path ([IO.Path]::GetTempPath()) ("aptstack-" + [Guid]::NewGuid().ToString('N') + ".html")
         try {
-            $p = Start-Process -FilePath 'curl.exe' -ArgumentList @('-sL', '--max-time', '40', '-A', 'aptstack', "`"$Uri`"", '-o', "`"$tmp`"") -Wait -PassThru -NoNewWindow
+            $p = Start-Process -FilePath 'curl.exe' -ArgumentList (Quote-ArgList @('-sL', '--max-time', '40', '-A', 'aptstack', "$Uri", '-o', "$tmp")) -Wait -PassThru -NoNewWindow
             if ($p.ExitCode -eq 0 -and (Test-Path $tmp)) { return [IO.File]::ReadAllText($tmp) }
         } catch { } finally {
             Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
@@ -1835,6 +1928,42 @@ function Get-WebText([string]$Uri) {
         [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
         return (Invoke-WebRequest -Uri $Uri -UseBasicParsing -TimeoutSec 40).Content
     } catch { return $null }
+}
+
+function Get-FileSha256Hex([string]$Path) {
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    $stream = [IO.File]::OpenRead($Path)
+    try { $hash = $sha.ComputeHash($stream) } finally { $stream.Dispose(); $sha.Dispose() }
+    return ([BitConverter]::ToString($hash) -replace '-', '').ToLowerInvariant()
+}
+
+function Get-ExpectedPhpSha256([string]$Url, [string]$ZipPath) {
+    # หา SHA256 ทางการของ PHP Windows zip (issue #45):
+    #   1) <dir>/sha256sum.txt (releases ปัจจุบัน)
+    #   2) <zipUrl>.cdx.json — CycloneDX SBOM ที่ php.net เผยแพร่คู่กับทุกไฟล์ รวม archives
+    $leaf = Split-Path $ZipPath -Leaf
+    if ("$Url" -notmatch '^https?://') { return $null }
+    $dirUrl = "$Url" -replace '/[^/]+$', ''
+    $sumTxt = Get-WebText "$dirUrl/sha256sum.txt"
+    if ($sumTxt) {
+        foreach ($line in ($sumTxt -split "`r?`n")) {
+            if ($line -match '^\s*([0-9a-fA-F]{64})\s+\*?([^\s*]+)\s*$' -and $Matches[2] -ieq $leaf) {
+                return $Matches[1].ToLowerInvariant()
+            }
+        }
+    }
+    $cdx = Get-WebText "$Url.cdx.json"
+    if ($cdx) {
+        try {
+            $j = $cdx | ConvertFrom-Json
+            foreach ($h in @($j.metadata.component.hashes)) {
+                if ("$($h.alg)" -match '^SHA-?256$' -and "$($h.content)" -match '^[0-9a-fA-F]{64}$') {
+                    return "$($h.content)".ToLowerInvariant()
+                }
+            }
+        } catch { }
+    }
+    return $null
 }
 
 function Expand-AndFlatten($zip, $dest) {
@@ -2294,7 +2423,7 @@ function Select-AddAppSource {
     $ans = "$ans".Trim().Trim('"')
 
     # path: มี \ หรือ : หรือขึ้นต้นด้วย . (รวม .. และ .) — ใช้ได้ทั้ง zip/โฟลเดอร์
-    $isPathish = ($ans -match '[\\/]') -or ($ans -match '^[A-Za-z]:') -or ($ans -eq '.') -or ($ans -eq '..') -or ($ans -match '^\.[\\/]')
+    $isPathish = ($ans -match '[\\/]') -or ($ans -match '^[A-Za-z]:') -or ($ans -match '^\\\\') -or ($ans -eq '.') -or ($ans -eq '..') -or ($ans -match '^\.[\\/]')
     if ($isPathish) {
         if (Test-Path -LiteralPath $ans) {
             $resolved = (Resolve-Path -LiteralPath $ans).Path
@@ -2379,6 +2508,21 @@ function Cmd-Add($kind, $source, $extra) {
         }
     }
     if (-not $src) { throw "โหลด/หาไฟล์ไม่สำเร็จ: $lastErr" }
+
+    # ตรวจ SHA256 อัตโนมัติสำหรับ PHP zip ที่โหลดจาก URL ทางการ (issue #45)
+    if ("$kind".ToLower() -eq 'php' -and "$origSource" -match '^https?://' -and "$src" -match '\.zip$') {
+        $want = Get-ExpectedPhpSha256 $origSource $src
+        if ($want) {
+            $got = Get-FileSha256Hex $src
+            if ($got -ne $want) {
+                Remove-Item -LiteralPath $src -Force -ErrorAction SilentlyContinue
+                throw "SHA256 ไม่ตรงกับต้นทางทางการ — ไฟล์อาจเสียหายหรือถูกแก้ไข`n  expected: $want`n  actual  : $got`n  source  : $origSource"
+            }
+            Write-Ok "SHA256 ตรงกับทางการ: $got"
+        } else {
+            Write-Warn2 'ไม่พบ SHA256 อัตโนมัติจากต้นทาง — กรุณาตรวจ checksum เองก่อนใช้ (docs/OFFLINE-DEPLOY.md)'
+        }
+    }
 
     switch ($kind.ToLower()) {
         'app' {
@@ -3087,10 +3231,14 @@ function Cmd-Backup($name) {
     }
     if (-not $dump) { throw 'ไม่พบ mariadb-dump/mysqldump' }
     Write-Head "สำรองฐานข้อมูลทั้งหมด -> db\$name"
-    $a = @('--skip-ssl', '-h', '127.0.0.1', '-P', "$($cfg.dbPort)", '--protocol=tcp', '-u', $cfg.dbUser, "-p$($cfg.dbPass)",
-           '--single-transaction', '--routines', '--triggers', '--all-databases')
-    & $dump $a 2>$null | Out-File -FilePath $out -Encoding UTF8
-    if ($LASTEXITCODE -ne 0 -or -not (Test-Path $out) -or (Get-Item $out).Length -lt 100) { throw "backup ล้มเหลว (exit $LASTEXITCODE)" }
+    $auth = New-MyClientArgs $cfg.dbUser $cfg.dbPass 'backup'
+    try {
+        $a = $auth.Args + @('--skip-ssl', '-h', '127.0.0.1', '-P', "$($cfg.dbPort)", '--protocol=tcp',
+                            '--single-transaction', '--routines', '--triggers', '--all-databases')
+        & $dump @a 2>$null | Out-File -FilePath $out -Encoding UTF8
+        $code = $LASTEXITCODE
+    } finally { Remove-MyDefaultsFile $auth.Cnf }
+    if ($code -ne 0 -or -not (Test-Path $out) -or (Get-Item $out).Length -lt 100) { throw "backup ล้มเหลว (exit $code)" }
     Write-Ok ("{0}  ({1:N1} MB)" -f $out, ((Get-Item $out).Length / 1MB))
     Write-Info 'ไฟล์นี้อยู่ใน .gitignore — ห้าม commit ขึ้น repo สาธารณะ'
 }
@@ -3574,9 +3722,9 @@ function Cmd-Seed {
     if (-not $client) { throw 'ไม่พบ mariadb.exe / mysql.exe' }
 
     Write-Head 'import database ตัวอย่าง -> aptstack_demo'
-    $args = @('--skip-ssl', '-h', '127.0.0.1', '-P', "$($cfg.dbPort)", '--protocol=tcp',
-              '--default-character-set=utf8mb4',
-              '-u', $cfg.dbUser, "-p$($cfg.dbPass)", '--force')
+    $auth = New-MyClientArgs $cfg.dbUser $cfg.dbPass 'seed'
+    $args = $auth.Args + @('--skip-ssl', '-h', '127.0.0.1', '-P', "$($cfg.dbPort)", '--protocol=tcp',
+                           '--default-character-set=utf8mb4', '--force')
 
     # ต้องส่งไฟล์ .sql เข้า stdin ตรง ๆ (Start-Process -RedirectStandardInput)
     # ห้าม pipe ด้วย `Get-Content | client` — PowerShell จะ encode string ใหม่ตาม console codepage
@@ -3584,12 +3732,14 @@ function Cmd-Seed {
     $tmpOut = Join-Path $Script:P.Tmp 'seed-out.txt'
     $tmpErr = Join-Path $Script:P.Tmp 'seed-err.txt'
     if (-not (Test-Path $Script:P.Tmp)) { New-Item -ItemType Directory -Path $Script:P.Tmp -Force | Out-Null }
-    $p = Start-Process -FilePath $client -ArgumentList $args `
-                       -RedirectStandardInput $sql `
-                       -RedirectStandardOutput $tmpOut `
-                       -RedirectStandardError $tmpErr `
-                       -Wait -PassThru -NoNewWindow
-    $code = $p.ExitCode
+    try {
+        $p = Start-Process -FilePath $client -ArgumentList (Quote-ArgList $args) `
+                           -RedirectStandardInput $sql `
+                           -RedirectStandardOutput $tmpOut `
+                           -RedirectStandardError $tmpErr `
+                           -Wait -PassThru -NoNewWindow
+        $code = $p.ExitCode
+    } finally { Remove-MyDefaultsFile $auth.Cnf }
     $out = @()
     if (Test-Path $tmpOut) { $out += (Get-Content $tmpOut -Encoding UTF8 -ErrorAction SilentlyContinue) }
     if (Test-Path $tmpErr) { $out += (Get-Content $tmpErr -Encoding UTF8 -ErrorAction SilentlyContinue) }
@@ -3623,18 +3773,19 @@ function Invoke-MysqlSql($cfg, [string]$client, [string]$SqlText, [string]$DbNam
     $tmpOut = Join-Path $Script:P.Tmp 'import-out.txt'
     $tmpErr = Join-Path $Script:P.Tmp 'import-err.txt'
     Write-Utf8NoBom $tmpIn $SqlText
-    $args = @('--skip-ssl', '-h', '127.0.0.1', '-P', "$($cfg.dbPort)", '--protocol=tcp',
-              '--default-character-set=utf8mb4', '-u', $cfg.dbUser, "-p$($cfg.dbPass)")
+    $auth = New-MyClientArgs $cfg.dbUser $cfg.dbPass 'sql'
+    $args = $auth.Args + @('--skip-ssl', '-h', '127.0.0.1', '-P', "$($cfg.dbPort)", '--protocol=tcp',
+                           '--default-character-set=utf8mb4')
     if ($DbName) { $args += $DbName }
     $args += '--force'
     $old = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
     try {
-        $p = Start-Process -FilePath $client -ArgumentList $args `
+        $p = Start-Process -FilePath $client -ArgumentList (Quote-ArgList $args) `
             -RedirectStandardInput $tmpIn `
             -RedirectStandardOutput $tmpOut `
             -RedirectStandardError $tmpErr `
             -Wait -PassThru -NoNewWindow
-    } finally { $ErrorActionPreference = $old }
+    } finally { $ErrorActionPreference = $old; Remove-MyDefaultsFile $auth.Cnf }
     $out = @(); $err = @()
     if (Test-Path $tmpOut) { $out = @(Get-Content $tmpOut -Encoding UTF8 -ErrorAction SilentlyContinue) }
     if (Test-Path $tmpErr) { $err = @(Get-Content $tmpErr -Encoding UTF8 -ErrorAction SilentlyContinue) }
@@ -3651,14 +3802,12 @@ function Invoke-MysqlImportFile($cfg, [string]$client, [string]$SqlPath, [string
     if (-not $Act) { $Act = "import SQL -> $DbName" }
     $totalMB = [math]::Round((Get-Item -LiteralPath $SqlPath).Length / 1MB, 1)
 
-    $argList = @('--skip-ssl', '-h', '127.0.0.1', '-P', "$($cfg.dbPort)", '--protocol=tcp',
-                 '--default-character-set=binary', '-u', $cfg.dbUser, "-p$($cfg.dbPass)")
+    $auth = New-MyClientArgs $cfg.dbUser $cfg.dbPass 'import'
+    $argList = $auth.Args + @('--skip-ssl', '-h', '127.0.0.1', '-P', "$($cfg.dbPort)", '--protocol=tcp',
+                              '--default-character-set=binary')
     if ($DbName) { $argList += $DbName }
     $argList += '--force'
-    $argStr = ($argList | ForEach-Object {
-        $a = "$_"
-        if ($a -match '[\s"]') { '"' + ($a -replace '"', '\"') + '"' } else { $a }
-    }) -join ' '
+    $argStr = (Quote-ArgList $argList) -join ' '
 
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = $client
@@ -3749,6 +3898,7 @@ function Invoke-MysqlImportFile($cfg, [string]$client, [string]$SqlPath, [string
         if ($stdinW) { try { $stdinW.Dispose() } catch { } }
         if ($sr) { try { $sr.Dispose() } catch { } }
         if ($fs) { try { $fs.Dispose() } catch { } }
+        Remove-MyDefaultsFile $auth.Cnf
         Write-Progress -Activity $Act -Completed
         if ($sw) { $sw.Stop() }
     }
@@ -4049,8 +4199,7 @@ function Cmd-Import([string]$file, [string]$dbName, [string]$extra) {
     #       * ระบุ dbname ตอนเรียก -> ใช้ชื่อนั้นทุกไฟล์
     #       * ไม่ระบุ -> prompt พร้อมโชว์รายชื่อ DB ที่มี (กันซ้ำ)
     if ($file) {
-        $probe = $file
-        if ($probe -notmatch '^[A-Za-z]:[\\/]') { $probe = Join-Path $Root $probe }
+        $probe = Resolve-InputPath $file
         if (Test-Path -LiteralPath $probe -PathType Container) {
             $probeFull = (Resolve-Path -LiteralPath $probe).Path
             if (Test-Path -LiteralPath (Join-Path $probeFull 'aptstack.ps1')) {
@@ -4130,8 +4279,7 @@ function Cmd-Import([string]$file, [string]$dbName, [string]$extra) {
     }
 
     # resolve path (relative -> bundle root)
-    $src = $file
-    if ($src -notmatch '^[A-Za-z]:[\\/]') { $src = Join-Path $Root $src }
+    $src = Resolve-InputPath $file
     if (-not (Test-Path $src)) { throw "ไม่พบไฟล์: $src" }
 
     $client = Get-MysqlClient $cfg
@@ -5310,8 +5458,7 @@ function Cmd-Record([string]$action, [string]$name) {
 
 function Cmd-Play([string]$file) {
     if (-not $file) { throw 'ใช้: aptstack play <script.ps1>' }
-    $path = $file
-    if ($path -notmatch '^[A-Za-z]:[\\/]') { $path = Join-Path $Root $path }
+    $path = Resolve-InputPath $file
     if (-not (Test-Path $path)) { throw "ไม่พบ script: $path" }
     $lines = @(Get-Content $path -Encoding UTF8 | Where-Object {
         $t = "$_".Trim()
@@ -5407,8 +5554,10 @@ function Cmd-Clone($what, $from, $to) {
         if (-not (Confirm-Action "คัดลอกโค้ด $mb MB จาก versions\$from ไป versions\$to ?")) { Write-Info 'ยกเลิก'; return }
         robocopy $src $dst /E /NFL /NDL /NJH /NJS /R:1 /W:1 | Out-Null
         if ($LASTEXITCODE -ge 8) { throw "copy ล้มเหลว (robocopy exit $LASTEXITCODE)" }
-        # clone -> สืบทอด family จากต้นทาง แล้วตั้ง version = ชื่อปลายทาง
-        Set-AppMeta $dst (Get-AppMeta $src).Family $to
+        # clone -> สืบทอด family จากต้นทาง และเขียน "เลขเวอร์ชัน" (ไม่ใช่ชื่อโฟลเดอร์) ลง manifest (issue #41)
+        $srcMeta = Get-AppMeta $src
+        $newVer = Get-VersionFromName $to $srcMeta.Version
+        Set-AppMeta $dst $srcMeta.Family $newVer
         Set-SourceMeta $dst 'app' "clone of versions\$from"
         Write-Ok "คัดลอกแล้ว: versions\$to ($mb MB)"
         Write-Info "ยังอยู่เวอร์ชันเดิม: $cur (ระบบไม่สลับให้อัตโนมัติ)"
@@ -5429,7 +5578,8 @@ function Cmd-Clone($what, $from, $to) {
         $from = $pick.Name
     }
     Guard-Name $from 'ชื่อต้นทาง'
-    if (-not $to) { $to = Get-NextAppName $from }
+    # ต้องเช็คชนชื่อใน data\ (ปลายทางจริง) ไม่ใช่ versions\ (issue #42)
+    if (-not $to) { $to = Get-NextAppName $from $Script:P.Data }
     Guard-Name $to 'ชื่อปลายทาง'
     if ($from -eq $to) { throw "ปลายทางซ้ำกับต้นทาง: $from" }
 
@@ -5585,10 +5735,12 @@ function Cmd-Migrate($what, $to) {
     if (-not $client) { throw 'ไม่พบ mariadb-dump/mysqldump' }
     Write-Info "dump -> $dump"
     $old = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-    $dargs = @('--skip-ssl', '-h', '127.0.0.1', '-P', "$($cfg.dbPort)", '--protocol=tcp', '--default-character-set=utf8mb4',
-               '-u', $cfg.dbUser, "-p$($cfg.dbPass)", '--single-transaction', '--routines', '--triggers', '--all-databases')
-    $pOut = Start-Process -FilePath $client -ArgumentList $dargs -RedirectStandardOutput $dump -RedirectStandardError (Join-Path $Script:P.Tmp 'migrate-err.txt') -Wait -PassThru -NoNewWindow
-    $ErrorActionPreference = $old
+    $auth = New-MyClientArgs $cfg.dbUser $cfg.dbPass 'migrate-dump'
+    $dargs = $auth.Args + @('--skip-ssl', '-h', '127.0.0.1', '-P', "$($cfg.dbPort)", '--protocol=tcp', '--default-character-set=utf8mb4',
+                            '--single-transaction', '--routines', '--triggers', '--all-databases')
+    try {
+        $pOut = Start-Process -FilePath $client -ArgumentList (Quote-ArgList $dargs) -RedirectStandardOutput $dump -RedirectStandardError (Join-Path $Script:P.Tmp 'migrate-err.txt') -Wait -PassThru -NoNewWindow
+    } finally { $ErrorActionPreference = $old; Remove-MyDefaultsFile $auth.Cnf }
     if ($pOut.ExitCode -ne 0 -or -not (Test-Path $dump) -or (Get-Item $dump).Length -lt 200) {
         $e = if (Test-Path (Join-Path $Script:P.Tmp 'migrate-err.txt')) { (Get-Content (Join-Path $Script:P.Tmp 'migrate-err.txt') -Tail 3) -join ' ' } else { '' }
         throw "dump ล้มเหลว (exit $($pOut.ExitCode)) $e"
@@ -5608,10 +5760,11 @@ function Cmd-Migrate($what, $to) {
     if (-not $client2) { throw 'ไม่พบ mariadb/mysql client ของ engine ปลายทาง' }
     Write-Info "restore <- $dump"
     $old = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-    $rargs = @('--skip-ssl', '-h', '127.0.0.1', '-P', "$($cfg.dbPort)", '--protocol=tcp', '--default-character-set=utf8mb4',
-               '-u', $cfg.dbUser, "-p$($cfg.dbPass)", '--force')
-    $p2 = Start-Process -FilePath $client2 -ArgumentList $rargs -RedirectStandardInput $dump -RedirectStandardOutput (Join-Path $Script:P.Tmp 'migrate-out.txt') -RedirectStandardError (Join-Path $Script:P.Tmp 'migrate-err2.txt') -Wait -PassThru -NoNewWindow
-    $ErrorActionPreference = $old
+    $auth2 = New-MyClientArgs $cfg.dbUser $cfg.dbPass 'migrate-restore'
+    $rargs = $auth2.Args + @('--skip-ssl', '-h', '127.0.0.1', '-P', "$($cfg.dbPort)", '--protocol=tcp', '--default-character-set=utf8mb4', '--force')
+    try {
+        $p2 = Start-Process -FilePath $client2 -ArgumentList (Quote-ArgList $rargs) -RedirectStandardInput $dump -RedirectStandardOutput (Join-Path $Script:P.Tmp 'migrate-out.txt') -RedirectStandardError (Join-Path $Script:P.Tmp 'migrate-err2.txt') -Wait -PassThru -NoNewWindow
+    } finally { $ErrorActionPreference = $old; Remove-MyDefaultsFile $auth2.Cnf }
     if ($p2.ExitCode -ne 0) {
         $e = if (Test-Path (Join-Path $Script:P.Tmp 'migrate-err2.txt')) { (Get-Content (Join-Path $Script:P.Tmp 'migrate-err2.txt') -Tail 3) -join ' ' } else { '' }
         Write-Err2 "restore อาจไม่สมบูรณ์ (exit $($p2.ExitCode)) $e"
@@ -5683,8 +5836,11 @@ function Get-RootMysqlTools([string]$RootPath, $Cfg) {
 function Get-ServerDatabases($Client, [int]$Port, [string]$User, [string]$Pass) {
     $q = "SELECT table_schema, ROUND(IFNULL(SUM(data_length+index_length),0)/1024/1024,1), COUNT(DISTINCT table_name) FROM information_schema.tables WHERE table_schema NOT IN ('information_schema','performance_schema','mysql','sys') GROUP BY table_schema ORDER BY table_schema;"
     $old = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-    $out = & $Client --skip-ssl -h 127.0.0.1 -P "$Port" --protocol=tcp --default-character-set=utf8mb4 -u $User "-p$Pass" -N -B -e $q 2>$null
-    $ErrorActionPreference = $old
+    $auth = New-MyClientArgs $User $Pass 'serverdbs'
+    try {
+        $a = $auth.Args + @('--skip-ssl', '-h', '127.0.0.1', '-P', "$Port", '--protocol=tcp', '--default-character-set=utf8mb4', '-N', '-B', '-e', $q)
+        $out = & $Client @a 2>$null
+    } finally { $ErrorActionPreference = $old; Remove-MyDefaultsFile $auth.Cnf }
     $list = @()
     foreach ($l in @($out)) {
         $c = "$l" -split "`t"
@@ -5758,7 +5914,7 @@ function Cmd-Pull($kind, $target, $extra) {
         if ((Test-Path (Join-Path $d.FullName 'aptstack.ps1')) -and (Test-Path (Join-Path $d.FullName 'config\stack.json'))) { [void]$rootList.Add($d.FullName) }
     }
     if ($extra) {
-        $ex = "$extra"; if ($ex -notmatch '^[A-Za-z]:[\\/]') { $ex = Join-Path $Root $ex }
+        $ex = Resolve-InputPath $extra
         if (Test-Path (Join-Path $ex 'aptstack.ps1')) {
             $exFull = (Resolve-Path $ex).Path
             if (@($rootList) -notcontains $exFull) { [void]$rootList.Add($exFull) }
@@ -5981,13 +6137,14 @@ function Cmd-Pull($kind, $target, $extra) {
                     $tools = Get-RootMysqlTools $Root $cfg
                     if (-not $tools) { throw 'ไม่พบ mariadb-dump ใน root นี้' }
                     $outFile = Join-Path $tmpDumpDir ("{0:D2}_{1}.sql" -f $idx, ($p.Db -replace '[^\w.-]', '_'))
-                    $dargs = @('--skip-ssl', '-h', '127.0.0.1', '-P', "$($p.SrcPort)", '--protocol=tcp', '--default-character-set=utf8mb4',
-                               '-u', $p.SrcCfg.dbUser, "-p$($p.SrcCfg.dbPass)", '--single-transaction', '--routines', '--triggers',
-                               '--databases', $p.Db)
+                    $auth = New-MyClientArgs $p.SrcCfg.dbUser $p.SrcCfg.dbPass 'pull-dump'
+                    $dargs = $auth.Args + @('--skip-ssl', '-h', '127.0.0.1', '-P', "$($p.SrcPort)", '--protocol=tcp', '--default-character-set=utf8mb4',
+                                            '--single-transaction', '--routines', '--triggers', '--databases', $p.Db)
                     $oldEap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-                    $pr = Start-Process -FilePath $tools.Dump -ArgumentList $dargs -RedirectStandardOutput $outFile -RedirectStandardError (Join-Path $tmpDumpDir 'dump-err.txt') -PassThru -NoNewWindow
-                    Invoke-FileProgress $act $pr $outFile $p.EstMB
-                    $ErrorActionPreference = $oldEap
+                    try {
+                        $pr = Start-Process -FilePath $tools.Dump -ArgumentList (Quote-ArgList $dargs) -RedirectStandardOutput $outFile -RedirectStandardError (Join-Path $tmpDumpDir 'dump-err.txt') -PassThru -NoNewWindow
+                        Invoke-FileProgress $act $pr $outFile $p.EstMB
+                    } finally { $ErrorActionPreference = $oldEap; Remove-MyDefaultsFile $auth.Cnf }
                     if ($pr.ExitCode -ne 0 -or -not (Test-Path $outFile)) { throw "dump $($p.Db) ล้มเหลว (exit $($pr.ExitCode))" }
                     # ผูกไฟล์นี้ให้ขั้น import แรกที่ยังไม่มีไฟล์ของ db เดียวกัน (กันชื่อ db ซ้ำจาก 2 root ทับกัน)
                     foreach ($q in $plan) { if ($q.Act -eq 'import' -and -not $q.SrcFile -and $q.Db -eq $p.Db) { $q.SrcFile = $outFile; break } }
@@ -6013,12 +6170,13 @@ function Cmd-Pull($kind, $target, $extra) {
                     $tools = Get-RootMysqlTools $Root $cfg
                     if (-not $tools) { throw 'ไม่พบ client ของ engine ปลายทาง' }
                     $estMB = [math]::Round(((Get-Item $p.SrcFile).Length / 1MB), 1)
-                    $rargs = @('--skip-ssl', '-h', '127.0.0.1', '-P', "$($cfg.dbPort)", '--protocol=tcp', '--default-character-set=utf8mb4',
-                               '-u', $cfg.dbUser, "-p$($cfg.dbPass)", '--force')
+                    $auth = New-MyClientArgs $cfg.dbUser $cfg.dbPass 'pull-import'
+                    $rargs = $auth.Args + @('--skip-ssl', '-h', '127.0.0.1', '-P', "$($cfg.dbPort)", '--protocol=tcp', '--default-character-set=utf8mb4', '--force')
                     $oldEap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-                    $pr = Start-Process -FilePath $tools.Client -ArgumentList $rargs -RedirectStandardInput $p.SrcFile -RedirectStandardOutput (Join-Path $tmpDumpDir 'import-out.txt') -RedirectStandardError (Join-Path $tmpDumpDir 'import-err.txt') -PassThru -NoNewWindow
-                    Invoke-ProcTicker $act $pr ("$($p.Label) · $estMB MB")
-                    $ErrorActionPreference = $oldEap
+                    try {
+                        $pr = Start-Process -FilePath $tools.Client -ArgumentList (Quote-ArgList $rargs) -RedirectStandardInput $p.SrcFile -RedirectStandardOutput (Join-Path $tmpDumpDir 'import-out.txt') -RedirectStandardError (Join-Path $tmpDumpDir 'import-err.txt') -PassThru -NoNewWindow
+                        Invoke-ProcTicker $act $pr ("$($p.Label) · $estMB MB")
+                    } finally { $ErrorActionPreference = $oldEap; Remove-MyDefaultsFile $auth.Cnf }
                     if ($pr.ExitCode -ne 0) {
                         $e = if (Test-Path (Join-Path $tmpDumpDir 'import-err.txt')) { ((Get-Content (Join-Path $tmpDumpDir 'import-err.txt') -Tail 2) -join ' ') } else { '' }
                         throw "นำเข้า $($p.Db) ไม่สมบูรณ์ (exit $($pr.ExitCode)) $e"
@@ -6092,7 +6250,8 @@ function Resolve-OriginPath([string]$source) {
     if ([string]::IsNullOrWhiteSpace($source)) { return $null }
     $s = $source.Trim().Trim('"')
     try {
-        if ($s -match '^[A-Za-z]:[\\/]') {
+        if (Test-AbsolutePath $s) {
+            Guard-LocalPath $s 'path'
             return [IO.Path]::GetFullPath($s)
         }
         $cands = @()
@@ -6334,8 +6493,7 @@ function Cmd-Diff($appVer, $outName, $extra) {
     $compare = $app.Dir
     if (-not $outName) { $outName = Select-DiffOutput $app.Name }
     if (-not $outName) { $outName = "dist\deploy-diff-$($app.Name)" }
-    $outFull = $outName
-    if ($outFull -notmatch '^[A-Za-z]:[\\/]') { $outFull = Join-Path $Root $outFull }
+    $outFull = Resolve-InputPath $outName
 
     $tool = Join-Path $Root 'tools\make-deploy-diff.ps1'
     if (-not (Test-Path $tool)) { throw "ไม่พบ $tool" }
@@ -6465,8 +6623,8 @@ function Cmd-Dist($appVer, $outRoot, $extra) {
     $hit = Resolve-App $appVer
     if (-not $hit) { throw "ไม่พบ versions\$appVer (ดูชื่อ: aptstack list)" }
     if (-not $outRoot) { $outRoot = Join-Path $Root 'dist_paste' }
-    # path สัมพัทธ์ต้องอ้างถึง root ของ bundle (ไม่ใช่ CWD ของคนเรียก)
-    if ($outRoot -notmatch '^[A-Za-z]:[\\/]') { $outRoot = Join-Path $Root $outRoot }
+    # path สัมพัทธ์ต้องอ้างถึง root ของ bundle (ไม่ใช่ CWD ของคนเรียก); รองรับ UNC ด้วย
+    $outRoot = Resolve-InputPath $outRoot
     $dest = Join-Path $outRoot $hit.Name
     $noStack = "$extra".ToLower() -in @('nostack', '-nostack')
     $noPma = "$extra".ToLower() -in @('nopma', '-nopma', 'nostack-nopma', 'nopma-nostack')
@@ -6697,7 +6855,7 @@ function Invoke-UpdateDownload([string]$Url, [string]$OutFile) {
     } catch {
         $ok = $false
         if (Get-Command curl.exe -ErrorAction SilentlyContinue) {
-            $p = Start-Process -FilePath 'curl.exe' -ArgumentList @('-sL', '--fail', '--max-time', '300', '-A', 'aptstack', "`"$Url`"", '-o', "`"$OutFile`"") -Wait -PassThru -NoNewWindow
+            $p = Start-Process -FilePath 'curl.exe' -ArgumentList (Quote-ArgList @('-sL', '--fail', '--max-time', '300', '-A', 'aptstack', "$Url", '-o', "$OutFile")) -Wait -PassThru -NoNewWindow
             if ($p.ExitCode -eq 0 -and (Test-Path $OutFile) -and ((Get-Item $OutFile -EA SilentlyContinue).Length -gt 0)) { $ok = $true }
         }
         if (-not $ok) {
@@ -6725,7 +6883,7 @@ function Copy-UpdateTree([string]$src, [string]$dst) {
     # คัดลอก "โค้ด" จาก release zip เข้า root — ห้ามแตะ state ของผู้ใช้
     # src = โฟลเดอร์ที่มี aptstack.ps1 อยู่ข้างใน (แตก zip แล้ว)
     $protect = @('config', 'data', 'versions', 'stack', 'downloads', 'logs', 'bin', 'dist', 'db', 'scripts', '.git', 'runtime')
-    $codeDirs = @('docs', 'examples', 'service', 'templates', 'tools')
+    $codeDirs = @('docs', 'examples', 'service', 'templates', 'tools', 'tests')
     $n = 0
     foreach ($f in @(Get-ChildItem -LiteralPath $src -File -Force -ErrorAction SilentlyContinue)) {
         if ($f.Name -eq 'aptstack-report.html') { continue }   # artifact ที่ generate ท้ายเครื่อง

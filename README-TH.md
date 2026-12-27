@@ -121,6 +121,10 @@ phpMyAdmin → **http://127.0.0.1:8077/phpmyadmin/** (ถ้ามีใน `www
 > สร้าง `php.ini`/`my.ini`/`httpd.conf` ใหม่ทุกครั้งที่ `start` โดยชี้เข้าไปในตัวเอง
 > ของที่อยู่ข้างนอกจะถูกเมิน (ยังไม่มีฟีเจอร์ external path)
 
+> ✅ **ตรวจ SHA256 อัตโนมัติ:** `aptstack add php 8.3.36` (โหลดจาก URL ทางการ) จะเทียบ
+> hash ของ zip กับ `sha256sum.txt` / CycloneDX SBOM ของ php.net ก่อนติดตั้ง — ถ้าไม่ตรงจะปฏิเสธไฟล์ทันที
+> (ส่วนไฟล์ offline ที่ copy เข้ามาเอง ให้เทียบ checksum ตาม [docs/OFFLINE-DEPLOY.md](docs/OFFLINE-DEPLOY.md))
+
 ### โหลด binary แบบ offline / intranet (server ไม่มีเน็ต)
 
 `add` **รับ path ท้องถิ่นอยู่แล้ว** — เตรียม zip บนเครื่องที่มีเน็ต แล้ว copy เข้า server:
