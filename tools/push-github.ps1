@@ -101,26 +101,26 @@ Head '4) push'
 $urlClean = "https://github.com/$owner/$RepoName.git"
 $urlAuth  = "https://x-access-token:$Token@github.com/$owner/$RepoName.git"
 
+# ใช้ -c url.<auth>.insteadOf=<clean> -> token อยู่แค่ในคำสั่งนี้
+# ไม่ถูกเขียนลง remote.origin.url เลย แม้ push ล้มเหลว (issue #10)
 $hasRemote = & git -C $Root remote | Select-String -Pattern '^origin$' -Quiet
-if ($hasRemote) { & git -C $Root remote set-url origin $urlAuth }
-else { & git -C $Root remote add origin $urlAuth }
+if (-not $hasRemote) { & git -C $Root remote add origin $urlClean }
+$gitAuth = @('-C', $Root, '-c', "url.$urlAuth.insteadOf=$urlClean")
 
 # git เขียน progress ลง stderr -> ถ้า EAP=Stop จะโยน NativeCommandError แล้ว script สะดุด
 # ทั้งที่ push สำเร็จ ("Everything up-to-date" ก็เป็น stderr) จึงต้องกด EAP เป็น Continue ชั่วคราว
 $oldEap = $ErrorActionPreference
 $ErrorActionPreference = 'Continue'
-& git -C $Root push -u origin HEAD --force-with-lease 2>&1 | ForEach-Object { Info "$_" }
-$pushCode = $LASTEXITCODE
-& git -C $Root push origin --tags 2>&1 | ForEach-Object { Info "$_" }
-$tagCode = $LASTEXITCODE
-$ErrorActionPreference = $oldEap
+try {
+    & git @gitAuth push -u origin HEAD --force-with-lease 2>&1 | ForEach-Object { Info "$_" }
+    $pushCode = $LASTEXITCODE
+    & git @gitAuth push origin --tags 2>&1 | ForEach-Object { Info "$_" }
+    $tagCode = $LASTEXITCODE
+} finally { $ErrorActionPreference = $oldEap }
 if ($pushCode -ne 0) { Err "push ล้มเหลว (exit $pushCode)"; exit 1 }
 Ok 'push branch หลักแล้ว'
 if ($tagCode -ne 0) { Write-Warning "push tags exit=$tagCode" } else { Ok 'push tags แล้ว' }
-
-# สำคัญ: เอา token ออกจาก .git/config ทันที
-& git -C $Root remote set-url origin $urlClean
-Ok 'เปลี่ยน remote กลับเป็น https ธรรมดา (ไม่มี token ค้างใน .git/config)'
+Ok 'remote.origin.url สะอาด (ไม่มี token ค้างใน .git/config)'
 
 Head '5) แนบ release asset (ถ้ามี zip)'
 if (-not $SkipRelease) {

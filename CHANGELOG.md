@@ -29,9 +29,36 @@
   `sha256sum.txt` / CycloneDX SBOM; added `tests\test_all.ps1` including a mock E2E of
   `migrate mysql` (dump -> stop -> switch -> start -> restore).
 
+### Fixed — earlier audit issues #5-#18 (remaining)
+
+- **#5 service account** — `service.ps1 install` warns loudly about LocalSystem and accepts
+  `-ServiceUser` (`aptstack service install <DOMAIN\User>`), prompting a `SecureString` password
+  and installing via `New-Service -Credential` (no PAT/password in `sc.exe` argv).
+- **#6 watchdog + DB supervision** — unexpected runner exit sets `ExitCode=1` and exits the
+  service process so SCM failure actions fire; `service-run` now restarts a dead MariaDB too.
+- **#7 safe service shutdown** — `AptStackService.cs` parses `stack.json` with regex key match,
+  calls `RequestAdditionalTime()`, and only terminates owned processes inside the bundle
+  (via `-EncodedCommand`), never unrelated apps listening on the same port.
+- **#8 console auth** — optional `consolePass` in `config\stack.json` enables HTTP Basic auth
+  (in addition to the PHP security floor and CSRF token).
+- **#9 sysinfo sample** — loopback-only gate; IP/subnet/DNS and `SHOW DATABASES` gated behind
+  explicit `"sysinfoFull": true` / `APTSTACK_SYSINFO_FULL=1`.
+- **#10 push-github.ps1** — `git -c url.<auth>.insteadOf=... push` so the PAT never enters
+  `.git/config`, even when the push fails.
+- **#12 zip safety** — `Assert-ZipSafe` rejects zip-slip entries in `add`/`Expand-AndFlatten`
+  and `tools/make-deploy-diff.ps1`; picker only offers `.zip` and `Guard-Name` + resolved
+  destination check applied to `add app`.
+- **#13 vhosts port** — emits matching `Listen <bind>:<port>` for custom vhost ports.
+- **#14 update backup** — `Backup-UpdateTree` backs up all root files and `docs\`, `examples\`,
+  `service\`, `templates\`, `tools\`, `tests\` before overwriting.
+- **#15 hardening defaults** — `cgi.fix_pathinfo=0`, Xdebug 2/3 off, TLS protocol/cipher floor,
+  user-only `--defaults-extra-file` in `db_manager.go`, deploy-diff excludes secret paths and
+  hard-fails on `config\stack.json`, random DB password in `setup.ps1`.
+- **#18 docs** — reconciled `SECURITY.md` / `audit.md` mod_php and advisory references.
+
 ### Added
 
-- `tests/test_all.ps1` — 34 checks (plus `-Live` upstream SHA256 check), runs on Windows
+- `tests/test_all.ps1` — 40 checks (plus `-Live` upstream SHA256 check), runs on Windows
   PowerShell 5.1 and PowerShell 7.
 
 ## 1.4.1 — 2026-12-14

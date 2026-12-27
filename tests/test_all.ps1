@@ -170,6 +170,46 @@ try {
     $cnfFiles = @($cnfArgs | ForEach-Object { "$_" -replace '^"?--defaults-extra-file=', '' -replace '"$', '' })
     Check 'migrate: temp credential files cleaned up' (@($cnfFiles | Where-Object { Test-Path $_ }).Count -eq 0)
     Check 'migrate: quoted defaults-file arg with spaces' (@($cnfArgs | Where-Object { "$_" -match '^"--defaults-extra-file=.*"$' }).Count -eq 2)
+
+    # ---- #12: zip-slip ----
+    Add-Type -AssemblyName System.IO.Compression
+    $badZip = Join-Path $tmp 'evil.zip'
+    $fs = [IO.File]::Create($badZip)
+    try {
+        $z = New-Object System.IO.Compression.ZipArchive($fs, [IO.Compression.ZipArchiveMode]::Create, $true)
+        try { [void]$z.CreateEntry('../outside.txt') } finally { $z.Dispose() }
+    } finally { $fs.Dispose() }
+    $slipThrew = $false
+    try { Assert-ZipSafe $badZip $sandboxRoot } catch { $slipThrew = $true }
+    Check 'Assert-ZipSafe rejects .. entry' $slipThrew
+    $okZip = Join-Path $tmp 'good.zip'
+    $fs = [IO.File]::Create($okZip)
+    try {
+        $z = New-Object System.IO.Compression.ZipArchive($fs, [IO.Compression.ZipArchiveMode]::Create, $true)
+        try { [void]$z.CreateEntry('app/index.php') } finally { $z.Dispose() }
+    } finally { $fs.Dispose() }
+    $okThrew = $false
+    try { Assert-ZipSafe $okZip $sandboxRoot } catch { $okThrew = $true }
+    Check 'Assert-ZipSafe accepts safe entry' (-not $okThrew)
+
+    # ---- #13: vhosts.json custom port emits Listen ----
+    $vDir = Join-Path $Script:P.Versions 'hello-1.0.0'
+    New-Item -ItemType Directory -Path $vDir -Force | Out-Null
+    [IO.File]::WriteAllText((Join-Path $vDir 'index.php'), '<?php')
+    [IO.File]::WriteAllText((Join-Path $Script:P.ConfigDir 'vhosts.json'),
+        '[{"host":"demo.local","app":"hello-1.0.0","port":8099}]')
+    $snippet = Get-VhostsSnippet ([pscustomobject]@{ httpPort = 8077; httpsPort = 8443; httpsEnabled = $false; app = 'hello-1.0.0' })
+    Check 'Get-VhostsSnippet emits Listen for custom port' ($snippet -match '(?m)^Listen 127\.0\.0\.1:8099\s*$')
+    Check 'Get-VhostsSnippet emits VirtualHost for custom port' ($snippet -match '<VirtualHost \*:8099>')
+
+    # ---- #14: update backup covers templates\ ----
+    $tplDir = Join-Path $sandboxRoot 'templates'
+    New-Item -ItemType Directory -Path $tplDir -Force | Out-Null
+    [IO.File]::WriteAllText((Join-Path $tplDir 'php-hardening.ini'), 'short_open_tag = Off')
+    $bakDir = Join-Path $sandboxRoot 'logs\update-bak-test'
+    $nBak = Backup-UpdateTree $bakDir
+    Check 'Backup-UpdateTree includes customized template' `
+        ((Test-Path (Join-Path $bakDir 'templates\php-hardening.ini')) -and $nBak -ge 1)
 }
 finally {
     Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue

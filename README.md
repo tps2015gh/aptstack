@@ -379,6 +379,9 @@ See [SECURITY.md](SECURITY.md). Short version:
 - `aptstack doctor` fails if it isn't, and checks `session.upload_progress`, `expose_php`,
   `allow_url_include`, `display_errors`, DB bind address and that no DB dump is tracked by git.
 - Bundled MariaDB listens on `127.0.0.1` only.
+- Web console: loopback-only + CSRF; set `"consolePass": "<secret>"` in `config\stack.json` to also require HTTP Basic auth (user `aptstack`) when accessed through a local reverse proxy.
+- `sysinfo-app` sample is loopback-only; IP/subnet/DNS and `SHOW DATABASES` require explicit `"sysinfoFull": true` (or `APTSTACK_SYSINFO_FULL=1`).
+- Service: `aptstack service install <DOMAIN\User>` installs with a low-privilege account instead of LocalSystem; default install warns about the LocalSystem risk.
 
 ## Tests
 
@@ -386,9 +389,9 @@ See [SECURITY.md](SECURITY.md). Short version:
 powershell -NoProfile -ExecutionPolicy Bypass -File tests\test_all.ps1
 ```
 
-34 checks on PowerShell 5.1 / 7 (parser, argument quoting, UNC paths, credential files,
-clone metadata, SHA256 helpers, mocked `migrate mysql` E2E). Add `-Live` to also verify
-upstream checksum retrieval.
+40 checks on PowerShell 5.1 / 7 (parser, argument quoting, UNC paths, credential files,
+clone metadata, zip-slip, SHA256 helpers, mocked `migrate mysql` E2E). Add `-Live` to also
+verify upstream checksum retrieval.
 
 ## License
 

@@ -9,12 +9,23 @@
  */
 declare(strict_types=1);
 
+// ตัวอย่างนี้เปิดเผยข้อมูลเครื่อง/เครือข่าย/ชื่อ DB -> อนุญาตเฉพาะ loopback เท่านั้น (issue #9)
+$remote = (string)($_SERVER['REMOTE_ADDR'] ?? '');
+if (!in_array($remote, ['127.0.0.1', '::1'], true)) {
+    http_response_code(403);
+    header('Content-Type: text/plain; charset=utf-8');
+    exit('403 — sysinfo sample allows loopback only');
+}
+
 $root = __DIR__;
 for ($i = 0; $i < 6; $i++) {
     if (is_file($root . '/aptstack.ps1') || is_file($root . '/config/stack.json')) { break; }
     $up = dirname($root); if ($up === $root) { break; } $root = $up;
 }
 $cfg = json_decode(ltrim((string)@file_get_contents($root . '/config/stack.json'), "\xEF\xBB\xBF"), true) ?: [];
+// ข้อมูลละเอียด (IP/subnet/DNS, รายชื่อ DB) ต้องเปิดเองชัดเจน:
+//   ตั้ง "sysinfoFull": true ใน config\stack.json หรือตั้ง env APTSTACK_SYSINFO_FULL=1
+$fullInfo = (getenv('APTSTACK_SYSINFO_FULL') === '1') || !empty($cfg['sysinfoFull']);
 
 /** รันคำสั่งสั้น ๆ แบบปลอดภัย (timeout สั้น, ไม่มี input จากผู้ใช้) */
 function sh(string $cmd): string {
@@ -51,7 +62,8 @@ if (is_array($win)) {
 }
 if (empty($info['OS'])) { $info['OS'] = php_uname('s') . ' ' . php_uname('m'); }
 
-// --- network: ipconfig /all ---
+// --- network: ipconfig /all (opt-in เท่านั้น) ---
+if ($fullInfo) {
 $ip = sh('ipconfig /all');
 $cur = ['adapter' => '', 'ip' => '', 'mask' => '', 'gw' => '', 'dns' => []];
 $nics = [];
@@ -81,6 +93,9 @@ if (!empty($actives[0]['mask'])) {
     $hosts = $hostBits < 31 ? (pow(2, $hostBits) - 2) : 0;
     $info['  Network'] = preg_replace('/\.\d+$/', '.0/' . $bits, $actives[0]['ip']) . "  (~{$hosts} hosts)";
 }
+} else {
+    $info['Network'] = '(ปิดอยู่ — ตั้ง "sysinfoFull": true ใน config\stack.json เพื่อแสดง IP/subnet/DNS)';
+}
 
 // --- disk ---
 foreach ([['C:\\', 'Disk C:']] as [$p, $label]) {
@@ -106,9 +121,11 @@ try {
         (string)($cfg['dbUser'] ?? 'root'), (string)($cfg['dbPass'] ?? ''),
         [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_TIMEOUT => 4]);
     $info['Database'] = 'MariaDB/MySQL ' . $pdo->query('SELECT VERSION()')->fetchColumn() . '  (เชื่อมต่อ OK)';
-    $dbs = [];
-    foreach ($pdo->query('SHOW DATABASES') as $r) { $dbs[] = $r['Database']; }
-    $info['Databases'] = implode(', ', $dbs);
+    if ($fullInfo) {
+        $dbs = [];
+        foreach ($pdo->query('SHOW DATABASES') as $r) { $dbs[] = $r['Database']; }
+        $info['Databases'] = implode(', ', $dbs);
+    }
 } catch (Throwable $e) {
     $info['Database'] = 'เชื่อมต่อไม่ได้: ' . $e->getMessage();
 }

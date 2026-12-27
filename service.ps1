@@ -15,7 +15,11 @@
 param(
     [Parameter(Position = 0)]
     [ValidateSet('', 'install', 'uninstall', 'start', 'stop', 'restart', 'status', 'compile', 'help', 'h')]
-    [string]$Action = 'status'
+    [string]$Action = 'status',
+
+    # ทางเลือกที่ปลอดภัยกว่า LocalSystem: รัน service ด้วย account สิทธิ์ต่ำ (issue #5)
+    [string]$ServiceUser = '',
+    [SecureString]$ServicePassword
 )
 
 $ErrorActionPreference = 'Stop'
@@ -41,9 +45,9 @@ function Test-Admin {
 function Invoke-Elevated($act) {
     Write-Warn2 'ต้องใช้สิทธิ์ administrator — เปิดหน้าต่าง UAC ให้กด Yes'
     $ps = Join-Path $Root 'service.ps1'
-    Start-Process -FilePath 'powershell.exe' -Verb RunAs -ArgumentList @(
-        '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$ps`"", '-Action', $act
-    )
+    $a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$ps`"", '-Action', "$act")
+    if ($ServiceUser) { $a += @('-ServiceUser', "`"$ServiceUser`"") }
+    Start-Process -FilePath 'powershell.exe' -Verb RunAs -ArgumentList $a
     return $false
 }
 
@@ -138,8 +142,22 @@ switch ($Action) {
         }
 
         $binPath = "`"$exe`""
-        Invoke-Sc @('create', $SvcName, 'binPath=', $binPath, 'start=', 'auto',
-                    'DisplayName=', 'AptStack (PHP + MariaDB portable)') -Throw | Out-Null
+        if ($ServiceUser) {
+            if (-not $ServicePassword) {
+                $ServicePassword = Read-Host "  รหัสผ่านของ $ServiceUser" -AsSecureString
+            }
+            $cred = New-Object System.Management.Automation.PSCredential($ServiceUser, $ServicePassword)
+            # New-Service ส่ง credential ผ่าน LSA ไม่โผล่รหัสผ่านใน command line ของ sc.exe
+            New-Service -Name $SvcName -BinaryPathName $binPath -DisplayName 'AptStack (PHP + MariaDB portable)' `
+                        -StartupType Automatic -Credential $cred | Out-Null
+            Write-Ok "รัน service ด้วย accountสิทธิ์ต่ำ: $ServiceUser"
+        } else {
+            Invoke-Sc @('create', $SvcName, 'binPath=', $binPath, 'start=', 'auto',
+                        'DisplayName=', 'AptStack (PHP + MariaDB portable)') -Throw | Out-Null
+            Write-Warn2 'ติดตั้งแบบ LocalSystem (ค่าเริ่มต้น) — เสี่ยงถ้า bundle เขียนได้โดย user อื่น หรือแอปที่ทดสอบมี RCE'
+            Write-Info 'แนะนำ account สิทธิ์ต่ำ: aptstack service install <DOMAIN\User>  (จะถามรหัสผ่านแบบ SecureString)'
+            Write-Info 'หรือจำกัดสิทธิ์โฟลเดอร์ bundle ให้ admin/SYSTEM เท่านั้นก่อนเปิด service'
+        }
         Invoke-Sc @('description', $SvcName, 'aptstack portable stack - run as service; managed by aptstack.ps1') -Throw | Out-Null
         # ถ้า service ตาย ให้ SCM เริ่มกลับ (stack เริ่มเองใหม่)
         Invoke-Sc @('failure', $SvcName, 'reset=', '86400', 'actions=', 'restart/10000/restart/30000/restart/60000') -Throw | Out-Null

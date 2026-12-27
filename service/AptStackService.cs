@@ -10,14 +10,18 @@
 //
 // หน้าที่:
 //   OnStart -> spawn `powershell aptstack.ps1 service-run`
-//   OnStop  -> แตะ runtime\stop.flag ให้ script ปิด stack แบบ clean แล้วรอ
-//   watchdog-> ถ้าตัว script ตายเอง ให้ stop ตัวเอง เพื่อให้ SCM restart
+//   OnStop  -> แตะ config\stop.flag ให้ script ปิด stack แบบ clean แล้วรอ
+//   watchdog-> ถ้าตัว script ตายเอง ให้ process จบด้วย ExitCode != 0
+//              เพื่อให้ SCM failure actions (restart/...) ทำงานจริง (issue #6)
+//   cleanup -> หยุดเฉพาะ process ที่อยู่ใน bundle นี้เท่านั้น (issue #7)
 // ==========================================================================
 
 using System;
 using System.Diagnostics;
 using System.IO;
 using System.ServiceProcess;
+using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 
 namespace AptStack
@@ -93,9 +97,11 @@ namespace AptStack
                 {
                     if (p.HasExited && !_stopping)
                     {
-                        // ตัว service-run ตายเอง -> ให้ SCM restart ตาม sc failure
-                        try { Stop(); } catch { }
-                        return;
+                        // ตัว service-run ตายเอง -> อย่าเรียก Stop() (เป็นการหยุดปกติ
+                        // ที่ทำให้ sc failure actions ไม่ยิง) แต่ให้ process จบแบบ error
+                        // เลย เพื่อให้ SCM restart ตามที่ตั้งไว้ (issue #6)
+                        ExitCode = 1;
+                        Environment.Exit(1);
                     }
                 }
                 catch { }
@@ -104,12 +110,14 @@ namespace AptStack
 
         protected override void OnStop()
         {
-            StopStack(25000);
+            RequestAdditionalTime(45000);
+            StopStack(15000);
         }
 
         protected override void OnShutdown()
         {
-            StopStack(30000);
+            RequestAdditionalTime(45000);
+            StopStack(15000);
         }
 
         private void StopStack(int waitMs)
@@ -129,16 +137,17 @@ namespace AptStack
                 {
                     if (!p.WaitForExit(waitMs))
                     {
+                        // taskkill /T /F เฉพาะ tree ของ runner ที่เรา spawn เท่านั้น
                         KillTree(p.Id);
-                        p.WaitForExit(5000);
+                        p.WaitForExit(3000);
                     }
                 }
                 catch { }
             }
 
-            // กวาด port ที่เหลือ (php / mariadbd อาจค้าง)
-            TryKillPort(ReadPort("httpPort", 8077));
-            TryKillPort(ReadPort("dbPort", 3307));
+            // กวาดเฉพาะ process ที่อยู่ใน bundle นี้ (กันฆ่าแอปอื่นที่จองพอร์ตเดียวกัน — issue #7)
+            TryKillOwnedPort(ReadPort("httpPort", 8077));
+            TryKillOwnedPort(ReadPort("dbPort", 3307));
             _runner = null;
         }
 
@@ -149,33 +158,37 @@ namespace AptStack
                 string cfg = Path.Combine(_root, "config", "stack.json");
                 if (!File.Exists(cfg)) return fallback;
                 string txt = File.ReadAllText(cfg);
-                int i = txt.IndexOf("\"" + key + "\"", StringComparison.OrdinalIgnoreCase);
-                if (i < 0) return fallback;
-                int c = txt.IndexOf(':', i);
-                int j = c + 1;
-                while (j < txt.Length && (txt[j] == ' ' || txt[j] == '\t')) j++;
-                string num = "";
-                while (j < txt.Length && char.IsDigit(txt[j])) { num += txt[j]; j++; }
+                Match m = Regex.Match(txt, "\"" + Regex.Escape(key) + "\"\\s*:\\s*(\\d+)",
+                                      RegexOptions.IgnoreCase);
                 int v;
-                if (int.TryParse(num, out v)) return v;
+                if (m.Success && int.TryParse(m.Groups[1].Value, out v) && v > 0 && v <= 65535) return v;
             }
             catch { }
             return fallback;
         }
 
-        private void TryKillPort(int port)
+        private void TryKillOwnedPort(int port)
         {
-            if (port <= 0) return;
+            if (port <= 0 || string.IsNullOrEmpty(_root)) return;
+            string rootLit = _root.Replace("'", "''");
+            string ps = "$r='" + rootLit + "'; $p=" + port + ";" +
+                "$ids=@(Get-NetTCPConnection -LocalPort $p -State Listen -ErrorAction SilentlyContinue | " +
+                "Select-Object -ExpandProperty OwningProcess -Unique); " +
+                "foreach($id in $ids){ $w=Get-CimInstance Win32_Process -Filter \"ProcessId=$id\" -ErrorAction SilentlyContinue; " +
+                "if($w){ $e=\"$($w.ExecutablePath)\"; $c=\"$($w.CommandLine)\"; " +
+                "if(($e -like \"$r\\*\") -or ($c -like \"*$r*aptstack.ps1*\")){ " +
+                "Stop-Process -Id $id -Force -ErrorAction SilentlyContinue } } }";
             try
             {
                 ProcessStartInfo psi = new ProcessStartInfo();
                 psi.FileName = "powershell.exe";
-                psi.Arguments = "-NoProfile -Command \"$c=Get-NetTCPConnection -LocalPort " + port +
-                                " -State Listen -ErrorAction SilentlyContinue; if($c){$c.OwningProcess|Sort-Object -Unique|ForEach-Object{Stop-Process -Id $_ -Force -ErrorAction SilentlyContinue}}\"";
+                // EncodedCommand กัน path ที่มีช่องไฟ/อักขระพิเศษแตก
+                psi.Arguments = "-NoProfile -EncodedCommand " +
+                    Convert.ToBase64String(Encoding.Unicode.GetBytes(ps));
                 psi.UseShellExecute = false;
                 psi.CreateNoWindow = true;
                 Process p = Process.Start(psi);
-                p.WaitForExit(8000);
+                p.WaitForExit(5000);
             }
             catch { }
         }
@@ -190,7 +203,7 @@ namespace AptStack
                 psi.UseShellExecute = false;
                 psi.CreateNoWindow = true;
                 Process p = Process.Start(psi);
-                p.WaitForExit(8000);
+                p.WaitForExit(5000);
             }
             catch { }
         }

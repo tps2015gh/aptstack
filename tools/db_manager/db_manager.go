@@ -433,25 +433,69 @@ func fileExists(p string) bool {
 
 // ---------------------------------------------------------------- connection args
 
+// makeDefaultsFile — เก็บรหัสผ่านใน --defaults-extra-file ชั่วคราว สิทธิ์เฉพาะผู้ใช้
+// แทน "-p<pass>" ที่หลุดใน Win32_Process.CommandLine (issue #15)
+func makeDefaultsFile(cfg *appConfig) string {
+	if cfg.Pass == "" {
+		return ""
+	}
+	f, err := os.CreateTemp("", "aptstack-db-*.cnf")
+	if err != nil {
+		fmt.Printf("[warn] ไม่สามารถสร้างไฟล์ credential ชั่วคราว: %v\n", err)
+		return ""
+	}
+	path := f.Name()
+	if _, err := f.WriteString("[client]\nuser=" + cfg.User + "\npassword=" + cfg.Pass + "\n"); err != nil {
+		f.Close()
+		os.Remove(path)
+		return ""
+	}
+	if err := f.Close(); err != nil {
+		os.Remove(path)
+		return ""
+	}
+	if runtime.GOOS == "windows" {
+		me := os.Getenv("USERDOMAIN") + "\\" + os.Getenv("USERNAME")
+		if me != "\\" {
+			_ = exec.Command("icacls.exe", path, "/inheritance:r", "/grant:r", me+":(F)").Run()
+		}
+	} else {
+		_ = os.Chmod(path, 0600)
+	}
+	return path
+}
+
+func cleanupDefaultsFile(args []string) {
+	for _, a := range args {
+		if strings.HasPrefix(a, "--defaults-extra-file=") {
+			_ = os.Remove(strings.TrimPrefix(a, "--defaults-extra-file="))
+		}
+	}
+}
+
 // commonArgs — every mysql/mysqldump invocation uses these.
 // host+port explicit (3306 server / 3307 aptstack), TCP, utf8mb4, no SSL prompt.
 func commonArgs(cfg *appConfig, extra ...string) []string {
-	args := []string{
+	args := []string{}
+	if cnf := makeDefaultsFile(cfg); cnf != "" {
+		args = append(args, "--defaults-extra-file="+cnf)
+	} else if cfg.Pass != "" {
+		args = append(args, "-p"+cfg.Pass)
+	}
+	args = append(args,
 		"-h", cfg.Host,
 		"-P", strconv.Itoa(cfg.Port),
 		"--protocol=tcp",
 		"-u", cfg.User,
 		"--default-character-set=utf8mb4",
 		"--skip-ssl",
-	}
-	if cfg.Pass != "" {
-		args = append(args, "-p"+cfg.Pass)
-	}
+	)
 	return append(args, extra...)
 }
 
 // runCapture — run cmd, return stdout+stderr separately; never hide errors.
 func runCapture(bin string, args []string) (stdout, stderr string, exitCode int, err error) {
+	defer cleanupDefaultsFile(args)
 	cmd := exec.Command(bin, args...)
 	var outBuf, errBuf strings.Builder
 	cmd.Stdout = &outBuf
@@ -618,6 +662,7 @@ func thaiRoundTrip(cfg *appConfig) bool {
 	query := "SELECT '" + marker + "';\n"
 
 	args := commonArgs(cfg, "-N", "-B")
+	defer cleanupDefaultsFile(args)
 	cmd := exec.Command(cfg.MySQLPath, args...)
 	cmd.Stdin = strings.NewReader(query)
 	var outBuf, errBuf strings.Builder
@@ -934,6 +979,7 @@ func handleRestore(cfg *appConfig) {
 			args[i] = "--default-character-set=binary"
 		}
 	}
+	defer cleanupDefaultsFile(args)
 	cmd := exec.Command(cfg.MySQLPath, args...)
 	cmd.Stdin = f
 	var outBuf, errBuf strings.Builder

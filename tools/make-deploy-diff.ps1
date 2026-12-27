@@ -45,10 +45,12 @@ param(
 
     [string[]]$ExcludeDirs = @(
         '.git', 'node_modules', '.mimocode', 'vendor',
-        'logs', 'data', 'tmp', 'cache', 'sessions', 'dist'
+        'logs', 'data', 'tmp', 'cache', 'sessions', 'dist',
+        'config', 'certs', 'secrets'   # กัน config\stack.json (มี dbPass) หลุดไปใน deploy payload (issue #15)
     ),
 
-    [string[]]$ExcludeExt = @('*.log', '*.tmp', '*.bak', 'Thumbs.db', 'desktop.ini'),
+    [string[]]$ExcludeExt = @('*.log', '*.tmp', '*.bak', 'Thumbs.db', 'desktop.ini',
+                              '*.pem', '*.key', '*.pfx', '*.p12', '*.cnf'),
 
     [Alias('h','?','Help')]
     [switch]$HelpFlag
@@ -112,6 +114,21 @@ function Resolve-Input([string]$p, [string]$label) {
         Add-Type -AssemblyName System.IO.Compression.FileSystem
         $tmp = Join-Path ([IO.Path]::GetTempPath()) ('aptstack-dd-' + [guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Path $tmp -Force | Out-Null
+        # กัน zip-slip (issue #12)
+        $tmpFull = [IO.Path]::GetFullPath($tmp).TrimEnd('\', '/') + '\'
+        $za = [IO.Compression.ZipFile]::OpenRead($full)
+        try {
+            foreach ($e in $za.Entries) {
+                $en = "$($e.FullName)" -replace '\\', '/'
+                if ($en -match '^[A-Za-z]:' -or $en -match '^/' -or ($en -split '/') -contains '..') {
+                    throw "zip ไม่ปลอดภัย (มี path ออกนอกปลายทาง): $($e.FullName)"
+                }
+                $t = [IO.Path]::GetFullPath((Join-Path $tmpFull $en))
+                if (-not $t.StartsWith($tmpFull, [StringComparison]::OrdinalIgnoreCase)) {
+                    throw "zip ไม่ปลอดภัย (entry ออกนอกปลายทาง): $($e.FullName)"
+                }
+            }
+        } finally { $za.Dispose() }
         Write-Host "  แตก zip ชั่วคราว: $(Split-Path $full -Leaf) -> $tmp" -ForegroundColor DarkGray
         [IO.Compression.ZipFile]::ExtractToDirectory($full, $tmp)
         $script:TempZips += $tmp
@@ -130,6 +147,12 @@ function Resolve-Input([string]$p, [string]$label) {
 
 $BaseDir     = Resolve-Input $Base     'Base'
 $CompareDir  = Resolve-Input $Compare  'Compare'
+
+foreach ($side in @(@('Base', $BaseDir), @('Compare', $CompareDir))) {
+    if (Test-Path -LiteralPath (Join-Path $side[1] 'config\stack.json')) {
+        throw "$($side[0]) มี config\stack.json (มีรหัสผ่าน DB) — ห้ามนำเข้า deploy diff: $($side[1])"
+    }
+}
 
 if ($BaseDir.TrimEnd('\') -ieq $CompareDir.TrimEnd('\')) {
     throw 'Base และ Compare เป็น path เดียวกัน'

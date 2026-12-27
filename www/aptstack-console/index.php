@@ -46,6 +46,22 @@ session_start();
 if (empty($_SESSION['apt_tok'])) {
     $_SESSION['apt_tok'] = bin2hex(random_bytes(16));
 }
+
+// ---- 2b) optional Basic Auth: ตั้ง "consolePass" ใน config\stack.json ----
+// IP gate อย่างเดียวไม่พอถ้ามี reverse proxy บนเครื่อง (REMOTE_ADDR จะเป็น 127.0.0.1)
+// เมื่อตั้งรหัสแล้วต้องล็อกอินด้วย user "aptstack" + รหัสนี้ทุกครั้ง (issue #8)
+$consoleCfg = cfg_read($ROOT);
+$consolePass = (string)($consoleCfg['consolePass'] ?? '');
+if ($consolePass !== '') {
+    $authUser = (string)($_SERVER['PHP_AUTH_USER'] ?? '');
+    $authPass = (string)($_SERVER['PHP_AUTH_PW'] ?? '');
+    if ($authUser !== 'aptstack' || !hash_equals($consolePass, $authPass)) {
+        header('WWW-Authenticate: Basic realm="aptstack console"');
+        http_response_code(401);
+        header('Content-Type: text/plain; charset=utf-8');
+        exit('401 — ต้องล็อกอิน (user: aptstack, password: consolePass ใน config\stack.json)');
+    }
+}
 $TOK = $_SESSION['apt_tok'];
 
 // ---- helpers ----

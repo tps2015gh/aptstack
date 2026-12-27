@@ -22,6 +22,12 @@ SSLStrictSNIVHostCheck off
     DocumentRoot "{{WWW}}"
 
     SSLEngine on
+    # TLS floor: ปิด SSLv3/TLS1.0/1.1 และ cipher อ่อน (issue #15)
+    SSLProtocol all -SSLv3 -TLSv1 -TLSv1.1
+    SSLCipherSuite HIGH:!aNULL:!eNULL:!MD5:!3DES:!RC4:!EXPORT
+    SSLHonorCipherOrder on
+    SSLCompression off
+    SSLSessionTickets off
     SSLCertificateFile    "{{CERT}}"
     SSLCertificateKeyFile "{{KEY}}"
     # ถ้ามี chain ( intermediary / Let's Encrypt fullchain ) ใส่ไฟล์เดียวกับ CERT ได้เลย

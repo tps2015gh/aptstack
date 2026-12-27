@@ -1,6 +1,7 @@
 # SECURITY.md — ความปลอดภัยของ aptstack
 
-อ้างอิง `security-php.txt` (ช่องโหว่ PHP RCE ระดับ CVSS 9.2, Unauthenticated Remote Code Execution)
+อ้างอิงเกณฑ์เวอร์ชันขั้นต่ำที่ `aptstack doctor` บังคับ (อ้างอิงช่องโหว่ PHP RCE ระดับ CVSS 9.2,
+Unauthenticated Remote Code Execution; ตารางอยู่ใน `$Script:PatchedPhp` ของ `aptstack.ps1`)
 
 ## 1. เวอร์ชัน PHP ที่ปลอดภัย (บังคับ)
 
@@ -143,7 +144,7 @@ aptstack service install :: ลง service (admin)
 | ข้อกำหนด | สถานะ | หลักฐาน |
 |---|---|---|
 | Update แล้ว restart PHP | ✅ | 8.3.36 + auto restart |
-| ไม่ได้ใช้ mod_php (ตัวที่ PHP ระบุว่าเสี่ยงสูงสุด) | ✅ | ใช้ PHP built-in server (`cli-server`) |
+| ไม่ได้ใช้ mod_php (ตัวที่ PHP ระบุว่าเสี่ยงสูงสุด) | ⚠️ ขึ้นกับ `webMode` | ค่าเริ่ม `auto` เลือก Apache+mod_php ถ้ามี Thread Safe PHP; บังคับ PHP ที่ patch แล้วทั้งสองโหมด (`doctor`) |
 | `session.upload_progress.enabled = 0` | ✅ | `Off` (ยืนยันผ่าน `ini_get` บน web SAPI) |
 | `memory_limit = -1` (เฉพาะตอนยัง patch ไม่ได้) | ⏸ ไม่ใช้ | patch แล้ว → เก็บ `512M`; `doctor` เตือนเองถ้าหลุดไปใช้ 8.1 |
 | ตั้งค่าให้แอป override ไม่ได้ | ⚠️ บางส่วน | ค่าอยู่ใน `config\php.ini` (ต้นทางเดียว) แต่แอปยัง `ini_set()` ได้ |

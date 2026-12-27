@@ -131,6 +131,7 @@ aptstack report              :: เก็บ HTML ไว้เป็นหลั
 - ตรวจ**ตัว stack** ไม่ใช่โค้ดแอป → SQLi/XSS/IDOR ในแอป **ยังไม่ถูกตรวจ**
 - ยังไม่ได้ทดสอบการเจาะจริง (penetration test)
 - ทดสอบบน Win11 เดียว — พฤติกรรมสิทธิ์/firewall บน Windows Server อาจต่าง
-- ไม่ได้ตรวจสอบ supply chain ของ PHP/Apache/MariaDB ระดับ provenance (แค่แนะนำ checksum)
+- ไม่ได้ตรวจสอบ supply chain ของ PHP/Apache/MariaDB ระดับ provenance (PHP ตรวจ SHA256 อัตโนมัติตั้งแต่ 1.4.2; Apache/MariaDB แนะนำ checksum เอง)
+- ไฟล์ `security-php.txt` / `security-php2.txt` ที่อ้างในเอกสารบางส่วนเป็นชื่อ historical ของ advisory — แหล่งความจริงปัจจุบันคือตาราง `$Script:PatchedPhp` ใน `aptstack.ps1` ที่ `aptstack doctor` ใช้
 
 *audit นี้จัดทำจากผลรันจริงระหว่างพัฒนา · อัปเดตล่าสุดพร้อม v1.4.0*

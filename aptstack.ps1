@@ -608,6 +608,13 @@ function Get-VhostsSnippet($cfg) {
     $ssl = (Get-CertSnippet $cfg)
     $hasSsl = ("$($cfg.httpsEnabled)".ToLower() -eq 'true') -and ($ssl -ne '')
 
+    # vhost ที่ระบุ "port" ต้องมี Listen ตรงกัน ไม่งั้น Apache ไม่ bind แต่ httpd -t ยังผ่าน (issue #13)
+    $customPorts = @($items | Where-Object { $_.port } | ForEach-Object { [int]$_.port } |
+                     Sort-Object -Unique | Where-Object { $_ -ge 1 -and $_ -le 65535 -and $_ -ne [int]$cfg.httpPort })
+    foreach ($cp in $customPorts) {
+        [void]$sb.AppendLine(("Listen {0}:{1}" -f (Get-BindListen $cfg), $cp))
+    }
+
     foreach ($v in $items) {
         $h = "$($v.host)"
         if (-not $h) { continue }
@@ -617,7 +624,7 @@ function Get-VhostsSnippet($cfg) {
             Write-Warn2 "vhost $h -> ไม่พบ versions\$app (ข้าม)"
             continue
         }
-        $port = if ($v.port) { [int]$v.port } else { [int]$cfg.httpPort }
+        $port = if ($v.port) { Assert-Port "$($v.port)" "vhost $h port" } else { [int]$cfg.httpPort }
         $dirF = ($dir -replace '\\', '/')
         $safe = ($h -replace '[^\w\-.]', '_')
 
@@ -1966,7 +1973,28 @@ function Get-ExpectedPhpSha256([string]$Url, [string]$ZipPath) {
     return $null
 }
 
+function Assert-ZipSafe([string]$zipPath, [string]$dest) {
+    # กัน zip-slip: ปฏิเสธ entry ที่ใช้ .. หรือ absolute/UNC path ออกนอกปลายทาง (issue #12)
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $destFull = [IO.Path]::GetFullPath($dest).TrimEnd('\', '/') + '\'
+    $za = [IO.Compression.ZipFile]::OpenRead($zipPath)
+    try {
+        foreach ($e in $za.Entries) {
+            $name = "$($e.FullName)" -replace '\\', '/'
+            if ($name -match '^[A-Za-z]:' -or $name -match '^/' -or $name -match '^//' -or
+                ($name -split '/') -contains '..') {
+                throw "zip ไม่ปลอดภัย (มี path ออกนอกปลายทาง): $($e.FullName)"
+            }
+            $target = [IO.Path]::GetFullPath((Join-Path $destFull $name))
+            if (-not $target.StartsWith($destFull, [StringComparison]::OrdinalIgnoreCase)) {
+                throw "zip ไม่ปลอดภัย (entry ออกนอกปลายทาง): $($e.FullName)"
+            }
+        }
+    } finally { $za.Dispose() }
+}
+
 function Expand-AndFlatten($zip, $dest) {
+    Assert-ZipSafe $zip $dest
     Expand-Archive -Path $zip -DestinationPath $dest -Force
     $kids = @(Get-ChildItem $dest -Force)
     if ($kids.Count -eq 1 -and $kids[0].PSIsContainer) {
@@ -2362,7 +2390,7 @@ function Select-AddAppSource {
     $dl = $Script:P.Downloads
     if (Test-Path $dl) {
         $zips = @(Get-ChildItem -LiteralPath $dl -File -ErrorAction SilentlyContinue |
-            Where-Object { $_.Extension -match '^\.(zip|7z)$' } |
+            Where-Object { $_.Extension -ieq '.zip' } |   # Expand-Archive รองรับเฉพาะ .zip (issue #12)
             Sort-Object LastWriteTimeUtc -Descending)
         foreach ($z in $zips) {
             $items += [pscustomobject]@{ Kind = 'zip'; Path = $z.FullName; Name = $z.Name; Detail = ('{0:N1} MB' -f ($z.Length / 1MB)) }
@@ -2547,7 +2575,7 @@ function Cmd-Add($kind, $source, $extra) {
             }
             $name = if ($extra) { $extra } else {
                 $n = Split-Path $src -Leaf
-                $n -replace '\.(zip|7z|tar\.gz)$', ''
+                $n -replace '\.(zip|tar\.gz)$', ''
             }
             try { Guard-Name $name 'ชื่อ target' } catch {
                 Write-Err2 "ชื่อ target ไม่ถูกต้อง: '$name' — ระบุชื่อด้วย: aptstack add app <path> <name> ($($_.Exception.Message))"
@@ -2558,6 +2586,11 @@ function Cmd-Add($kind, $source, $extra) {
                 return
             }
             $dest = Join-Path $Script:P.Versions $name
+            $destFullCheck = [IO.Path]::GetFullPath($dest)
+            $verRootCheck = [IO.Path]::GetFullPath($Script:P.Versions).TrimEnd('\') + '\'
+            if (-not $destFullCheck.StartsWith($verRootCheck, [StringComparison]::OrdinalIgnoreCase)) {
+                throw "ชื่อ target ไม่อยู่ใน versions\ (ป้องกัน path traversal): $name"
+            }
             if (Test-Path $dest) { Write-Warn2 "มีอยู่แล้ว: $dest — ถ้าจะแทนที่ให้ลบก่อน"; return }
             Write-Head "ติดตั้ง app version -> versions\$name"
             if (Test-Path $src -PathType Container) {
@@ -6879,6 +6912,20 @@ function Test-Sha256File([string]$ZipPath, [string]$ShaText) {
     return ($want -eq $got)
 }
 
+function Backup-UpdateTree([string]$bak) {
+    # สำรองทุก path ที่ Copy-UpdateTree จะเขียนทับ รวม templates\ ที่ผู้ใช้แก้เอง (issue #14)
+    New-Item -ItemType Directory -Path $bak -Force | Out-Null
+    foreach ($f in @(Get-ChildItem -LiteralPath $Root -File -Force -ErrorAction SilentlyContinue)) {
+        if ($f.Name -eq 'aptstack-report.html') { continue }
+        Copy-Item -LiteralPath $f.FullName -Destination (Join-Path $bak $f.Name) -Force
+    }
+    foreach ($d in @('docs', 'examples', 'service', 'templates', 'tools', 'tests')) {
+        $s = Join-Path $Root $d
+        if (Test-Path $s) { Copy-Item -LiteralPath $s -Destination (Join-Path $bak $d) -Recurse -Force }
+    }
+    return @(Get-ChildItem -LiteralPath $bak -Recurse -File -Force -ErrorAction SilentlyContinue).Count
+}
+
 function Copy-UpdateTree([string]$src, [string]$dst) {
     # คัดลอก "โค้ด" จาก release zip เข้า root — ห้ามแตะ state ของผู้ใช้
     # src = โฟลเดอร์ที่มี aptstack.ps1 อยู่ข้างใน (แตก zip แล้ว)
@@ -6967,14 +7014,10 @@ function Update-FromReleaseZip($Rel, [string]$LocalVer, [bool]$Force) {
             return $false
         }
 
-        # backup โค้ด root ตัวสำคัญก่อนเขียนทับ (ย้อนได้ถ้าพัง)
+        # backup ทุก path ที่ update จะเขียนทับ (รวม templates\ ที่ผู้ใช้ปรับเอง) — ย้อนกลับได้ (issue #14)
         $bak = Join-Path $Script:P.Logs ("update-bak-" + (Get-Date -Format 'yyyyMMdd_HHmmss'))
-        New-Item -ItemType Directory -Path $bak -Force | Out-Null
-        foreach ($f in @('aptstack.ps1', 'VERSION', 'aptstack.cmd', 'as.cmd', 'setup.ps1', 'service.ps1')) {
-            $p = Join-Path $Root $f
-            if (Test-Path $p) { Copy-Item $p $bak -Force }
-        }
-        Write-Info "backup โค้ดเดิมไว้: $bak"
+        $nBak = Backup-UpdateTree $bak
+        Write-Info "backup โค้ดเดิม $nBak ไฟล์ไว้: $bak"
 
         $n = Copy-UpdateTree $srcRoot $Root
         $newVer = Get-LocalAppVersion
@@ -7364,13 +7407,13 @@ function Cmd-ServiceHelp {
     Write-Host '   aptstack service restart         stop + start' -ForegroundColor White
     Write-Host '   aptstack service compile         build aptstack-svc.exe อย่างเดียว' -ForegroundColor White
     Write-Host ''
-    Write-Info 'หมายเหตุ: ชื่อ service = AptStack · binPath ชี้ bundle root ที่สั่ง install'
+    Write-Host '   aptstack service install <DOMAIN\User>  ติดตั้งด้วย account สิทธิ์ต่ำ (ปลอดภัยกว่า LocalSystem)' -ForegroundColor White
     Write-Info 'ย้ายไป bundle อื่น → uninstall จาก root เก่า แล้ว install จาก root ใหม่'
     Write-Host ''
     & (Join-Path $Root 'service.ps1') -Action status
 }
 
-function Cmd-Service([string]$act) {
+function Cmd-Service([string]$act, [string]$serviceUser = '') {
     $sa = "$act".Trim().ToLowerInvariant()
     if (-not $sa -or $sa -in @('help', 'h', '?', '--help', '-?', '/?')) {
         Cmd-ServiceHelp
@@ -7382,7 +7425,9 @@ function Cmd-Service([string]$act) {
         Cmd-ServiceHelp
         throw ("ใช้: aptstack service [install|uninstall|start|stop|restart|status|compile]`n     (ไม่ใส่ action = help)")
     }
-    & (Join-Path $Root 'service.ps1') -Action $sa
+    $argsSvc = @('-Action', $sa)
+    if ($sa -eq 'install' -and $serviceUser) { $argsSvc += @('-ServiceUser', $serviceUser) }
+    & (Join-Path $Root 'service.ps1') @argsSvc
 }
 
 # ---------------------------------------------------------------- service run
@@ -7400,6 +7445,11 @@ function Cmd-ServiceRun {
         if ((-not (Test-Running 'web')) -and (Test-PortFree $cfg.httpPort)) {
             Write-Warn2 'service: web หาย — เริ่มใหม่'
             Start-Web $cfg | Out-Null
+        }
+        # ถ้า MariaDB ดับเองให้ปลุกขึ้นมาใหม่ (issue #6)
+        if ("$($cfg.dbMode)" -ne 'external' -and (-not (Test-Running 'mysql')) -and (Test-PortFree $cfg.dbPort)) {
+            Write-Warn2 'service: database หาย — เริ่มใหม่'
+            Start-Db $cfg | Out-Null
         }
     }
     Write-Info 'service: ได้รับสัญญาณหยุด'
@@ -7501,7 +7551,7 @@ switch ($Command.ToLower()) {
     'logs'        { Cmd-Logs $Action $Value }
     'tls'         { Cmd-Tls $Action $Value $Extra }
     'https'       { Cmd-Tls $Action $Value $Extra }
-    'service'     { Cmd-Service $Action }
+    'service'     { Cmd-Service $Action $Value }
     'service-run' { Cmd-ServiceRun }
     default       { Cmd-Help }
 }

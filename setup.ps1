@@ -82,14 +82,22 @@ if ($phpInstalled) {
     Info 'เลือกไฟล์ php-<ver>-Win32-vs17-x64.zip (ตัวนี้เป็น Thread Safe อยู่แล้ว)'
     Info 'แล้วรัน: aptstack add php C:\Downloads\php-8.3.36-Win32-vs17-x64.zip'
     Info ''
-    Info 'เวอร์ชันที่ผ่านช่องโหว่ RCE (security-php.txt):'
+    Info 'เวอร์ชันที่ผ่านช่องโหว่ RCE (เกณฑ์ใน aptstack doctor):'
     Info '  8.5.12+ / 8.4.27+ / 8.3.36+ / 8.2.35+   |   8.1 และต่ำกว่า = EOL ห้ามใช้ production'
 }
 
 Step 5 'ตั้งค่าพอร์ต'
 $cfgPath = Join-Path $Root 'config\stack.json'
-$cfg = @{ app = ''; appPrev = ''; php = ''; phpPrev = ''; mysql = ''; httpPort = $HttpPort; dbPort = $DbPort; appAlias = 'app'; serviceName = 'AptStack'; dbUser = 'root'; dbPass = 'root'; dbAdmin = 'auto' }
-if (Test-Path $cfgPath) {
+$cfgExisted = Test-Path $cfgPath
+$genPass = 'root'
+if (-not $cfgExisted) {
+    # สุ่มรหัสผ่าน root แทน root/root ตอนตั้งค่าใหม่ (issue #15)
+    $rng = New-Object System.Security.Cryptography.RNGCryptoServiceProvider
+    try { $rb = New-Object byte[] 12; $rng.GetBytes($rb); $genPass = ([BitConverter]::ToString($rb) -replace '-', '').ToLowerInvariant() }
+    finally { $rng.Dispose() }
+}
+$cfg = @{ app = ''; appPrev = ''; php = ''; phpPrev = ''; mysql = ''; httpPort = $HttpPort; dbPort = $DbPort; appAlias = 'app'; serviceName = 'AptStack'; dbUser = 'root'; dbPass = $genPass; dbAdmin = 'auto' }
+if ($cfgExisted) {
     try {
         $ex = Get-Content $cfgPath -Raw | ConvertFrom-Json
         foreach ($k in @($ex.PSObject.Properties.Name)) { if ($null -ne $ex.$k -and "$($ex.$k)" -ne '') { $cfg[$k] = $ex.$k } }
@@ -100,6 +108,9 @@ $cfg.dbPort = $DbPort
 # UTF-8 ไม่มี BOM — JSON ที่มี BOM ทำให้ php json_decode() คืน null
 [IO.File]::WriteAllText($cfgPath, (($cfg | ConvertTo-Json) + "`r`n"), (New-Object System.Text.UTF8Encoding($false)))
 Ok "http=$HttpPort  db=$DbPort"
+if (-not $cfgExisted) {
+    Warn "รหัสผ่าน DB root ที่สุ่มให้: $genPass  (บันทึกไว้ — ใช้เข้า phpMyAdmin / aptstack db set-root)"
+}
 Info 'ถ้าชนกับ program อื่น ให้แก้ config\stack.json แล้ว aptstack restart'
 
 Step 6 'ตรวจความปลอดภัย'
