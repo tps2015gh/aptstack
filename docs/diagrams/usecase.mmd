@@ -1,0 +1,25 @@
+flowchart LR
+  subgraph A["AptStack System"]
+    U1([init / seed]) --> U5([start / stop])
+    U2([add php / mysql / apache]) --> U5
+    U3([add app / remove app]) --> U4([use &lt;ver&gt; / rollback])
+    U4 --> U5
+    U5 --> U11([doctor / health probe])
+    U6([config port / bind / TLS])
+    U7([db set-root / add-user / import])
+    U8([migrate / clone / dump / pull])
+    U9([dist / diff / report])
+    U10([update from GitHub])
+    U12([record / play])
+    U13([setup / Windows Service])
+    U14([Web Console])
+  end
+  DEV[Developer / Admin] --> U1 & U2 & U3 & U4 & U5 & U6 & U7 & U10 & U11 & U12
+  OPS[SysAdmin / Deployer] --> U8 & U9 & U13 & U4
+  WEB[ผู้ใช้ Web Console] --> U14
+  SCM[Windows SCM] --> U13 & U5
+  GH[GitHub Releases] --> U10
+  classDef fixed fill:#dceeff,stroke:#2d2d2d,stroke-width:2px;
+  classDef flagged fill:#ffe8cc,stroke:#2d2d2d,stroke-width:2px;
+  class U1,U2,U3,U4,U5,U6,U7,U8,U9,U10,U11,U13 fixed;
+  class U12,U14 flagged;

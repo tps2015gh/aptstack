@@ -62,6 +62,19 @@ issues and discussions — e.g. *"the S6 junction still points at the old versio
 
 ---
 
+## Use case diagram
+
+![aptstack use case diagram](docs/diagrams/usecase.svg)
+
+Who calls what: **Developer / Admin** (`init`, `add`, `use`, `start`, `config`, `db`, `doctor`, `record/play`, `update`) ·
+**SysAdmin / Deployer** (`migrate`, `clone`, `dump`, `pull`, `dist`, `diff`, `report`, `setup/service`) ·
+**Web Console user** (`127.0.0.1` only) · **Windows SCM / Task Scheduler** (service + start) ·
+**GitHub Releases** (`update`). Orange use cases mark the components audited/fixed in the 1.4.1 review.
+
+Full diagrams + Mermaid source: [docs/diagrams.md](docs/diagrams.md) · editable source: [`docs/diagrams/usecase.dot`](docs/diagrams/usecase.dot)
+
+---
+
 ## Quick start
 
 ```cmd
@@ -89,6 +102,10 @@ aptstack next | prev      :: cycle · aptstack use - = rollback (app เท่�
 
 > **Everything lives inside the extracted folder** — `stack\`, `versions\`, `config\`,
 > **`data\`**, `logs\`. Nothing is written outside it (only `stack\` needs binaries added first).
+
+> **Automatic SHA256:** `aptstack add php 8.3.36` verifies the downloaded zip against the official
+> `sha256sum.txt` / CycloneDX SBOM before installing (aborts on mismatch). For offline zips,
+> check the checksum yourself → **[docs/OFFLINE-DEPLOY.md](docs/OFFLINE-DEPLOY.md)**.
 
 > **Offline / air-gapped servers:** `aptstack add` accepts a **local path**, so you can
 > download the PHP/Apache/MariaDB zips on another machine, copy them over (USB / share / RDP),
@@ -362,6 +379,16 @@ See [SECURITY.md](SECURITY.md). Short version:
 - `aptstack doctor` fails if it isn't, and checks `session.upload_progress`, `expose_php`,
   `allow_url_include`, `display_errors`, DB bind address and that no DB dump is tracked by git.
 - Bundled MariaDB listens on `127.0.0.1` only.
+
+## Tests
+
+```
+powershell -NoProfile -ExecutionPolicy Bypass -File tests\test_all.ps1
+```
+
+34 checks on PowerShell 5.1 / 7 (parser, argument quoting, UNC paths, credential files,
+clone metadata, SHA256 helpers, mocked `migrate mysql` E2E). Add `-Live` to also verify
+upstream checksum retrieval.
 
 ## License
 

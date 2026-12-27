@@ -79,12 +79,14 @@
 ## 4. ข้อจำกัดที่เหลือ (ยังไม่ปิด)
 
 1. **ยังไม่ได้ทดสอบบน Windows Server จริง** — ทดสอบบน Win11 เท่านั้น
-2. **`migrate mysql`** — เขียน + guard แล้ว แต่**ยังไม่ได้รัน end-to-end**
-   (เครื่องมี engine เดียว → จำลองต้องมี engine ที่สองก่อน)
+2. ~~**`migrate mysql`** — ยังไม่ได้รัน end-to-end~~ ✅ 1.4.2: มี mock E2E ใน
+   `tests\test_all.ps1` (dump → stop → switch → start → restore, credential ไม่โผล่ argv)
+   · ยังควรรันกับ MariaDB สอง engine จริงบน Windows ถ้าต้องการ certification ระดับ production
 3. **`remove mysql ... data`** — guard + double-confirmation แล้ว แต่ยังไม่ได้ลบ datadir จริงทิ้ง
    (จงใจไม่ทดสอบทำลายของจริงบนเครื่องที่มีข้อมูล)
-4. **โหลด binary ผ่าน URL** — `add php <version>` ทดสอบแล้ว (8.2.35 ดาวน์โหลด+ติดตั้งจริง)
-   แต่**ยังไม่ได้ verify checksum อัตโนมัติ** (มีแค่แนะนำให้ user เช็ค) → ดู audit.md
+4. ~~**โหลด binary ผ่าน URL ไม่ verify checksum อัตโนมัติ**~~ ✅ 1.4.2: `add php <version>`
+   ตรวจ SHA256 อัตโนมัติกับ `sha256sum.txt` / CycloneDX SBOM ของ php.net ก่อนติดตั้ง
+   (Apache/MariaDB ยังเช็คเองตาม `docs/OFFLINE-DEPLOY.md`)
 5. **โค้ดแอปจริงยังไม่ผ่าน static security review** (SQLi/XSS) — คนละขอบเขตกับตัว stack
 6. **Apache+VS18 vs PHP vs16** — ทดสอบแล้วว่าใช้ได้ แต่เป็น combination เดียวที่ทดสอบ
 7. **single-file design** — `aptstack.ps1` ~2,500 บรรทัด สะดวกตอนนี้ แต่ควร split เป็น module
@@ -92,8 +94,8 @@
 
 ## 5. ข้อเสนอแนะก่อนถือว่า "production"
 
-- [ ] รัน `migrate` end-to-end ด้วย engine ที่สอง (เช่น 10.11)
-- [ ] เพิ่ม verify SHA256 ตอน `add` (เทียบกับ `sha256sum.txt` ที่โหลดมา)
+- [x] รัน `migrate` end-to-end แบบจำลองด้วย engine ที่สอง (`tests\test_all.ps1`) — รันของจริงบน Windows ยังแนะนำ
+- [x] เพิ่ม verify SHA256 ตอน `add php` (เทียบกับ `sha256sum.txt` / CycloneDX SBOM)
 - [ ] ทดสอบบน Windows Server 2019/2022 + เป็น service ตั้งแต่บูต
 - [ ] เปลี่ยนรหัสผ่าน DB + จำกัด firewall ก่อนเปิดพอร์ตออก
 - [ ] static review โค้ดแอป (แยกขอบเขต)

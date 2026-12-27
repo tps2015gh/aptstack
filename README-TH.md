@@ -66,6 +66,16 @@ aptstack info           :: root + app ที่ใช้ + php/apache/mysql ท�
 
 ---
 
+## Use Case Diagram (ใครเรียกคำสั่งอะไร)
+
+![Use Case Diagram](docs/diagrams/usecase.svg)
+
+Actor หลัก: **Developer/Admin (CLI)** · **SysAdmin/Deployer** · **ผู้ใช้ Web Console (`127.0.0.1`)** · **Windows SCM / Task Scheduler** · **GitHub Releases**
+สีฟ้า = Use Case เดิม · สีส้ม = จุดที่พบ/แก้บั๊กในรอบ audit (`record/play`, `Web Console`)
+ดูไดอะแกรมอื่น ๆ + Mermaid ได้ที่ [docs/diagrams.md](docs/diagrams.md) · แก้ภาพได้จาก [`docs/diagrams/usecase.dot`](docs/diagrams/usecase.dot)
+
+---
+
 ## เริ่มใช้ 4 คำสั่ง
 
 ```cmd
@@ -110,6 +120,10 @@ phpMyAdmin → **http://127.0.0.1:8077/phpmyadmin/** (ถ้ามีใน `www
 > โค้ดแอป, PHP, ฐานข้อมูล **ห้ามชี้ไปโฟลเดอร์/drive อื่น** — เพราะ aptstack
 > สร้าง `php.ini`/`my.ini`/`httpd.conf` ใหม่ทุกครั้งที่ `start` โดยชี้เข้าไปในตัวเอง
 > ของที่อยู่ข้างนอกจะถูกเมิน (ยังไม่มีฟีเจอร์ external path)
+
+> ✅ **ตรวจ SHA256 อัตโนมัติ:** `aptstack add php 8.3.36` (โหลดจาก URL ทางการ) จะเทียบ
+> hash ของ zip กับ `sha256sum.txt` / CycloneDX SBOM ของ php.net ก่อนติดตั้ง — ถ้าไม่ตรงจะปฏิเสธไฟล์ทันที
+> (ส่วนไฟล์ offline ที่ copy เข้ามาเอง ให้เทียบ checksum ตาม [docs/OFFLINE-DEPLOY.md](docs/OFFLINE-DEPLOY.md))
 
 ### โหลด binary แบบ offline / intranet (server ไม่มีเน็ต)
 

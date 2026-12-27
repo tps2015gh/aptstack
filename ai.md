@@ -158,7 +158,7 @@ Invoke-WebRequest http://127.0.0.1:8077/app/ -UseBasicParsing
 **pending (งานถัดไป):**
 1. ~~ภาพ console + เอกสาร web console~~ ✅
 2. ~~commit + push~~ ✅ main = b1c1fc0
-3. ~~migrate end-to-end engine ที่สอง~~ ✅ 11.4.13→10.11.19 (dump/restore + rollback) · แก้บั๊ค MariaDB init (`mysql_install_db`) · verify checksum อัตโนมัติบน `add` (ยัง open)
+3. ~~migrate end-to-end engine ที่สอง~~ ✅ 11.4.13→10.11.19 (dump/restore + rollback) · แก้บั๊ค MariaDB init (`mysql_install_db`) · ✅ verify checksum อัตโนมัติบน `add php <ver>` (1.4.2) + `tests/test_all.ps1` mock E2E ของ migrate
 4. ~~release v1.3.0~~ ✅ tag ชี้ b1c1fc0 · asset แทนแล้ว (zip 231351 B, SHA256 5CFBC7…429 ตรงกับ local) · https://github.com/tps2015gh/aptstack/releases/tag/v1.3.0
 
 **หมายเหตุ runtime (ไม่ใช่ของ repo):**

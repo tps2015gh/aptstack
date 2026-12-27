@@ -1,5 +1,39 @@
 # Changelog
 
+## 1.4.2 — 2026-12-28
+
+### Fixed — audit issues #21-#45
+
+- **Security (#21-#25)**: escaped PHP literals in generated phpMyAdmin config; stopped recording DB
+  passwords in `record`/`play`; hardened `Guard-Name` (control chars, Windows device names);
+  validated SQL identifiers in `Get-DatabaseTables`; fixed sibling-directory path-prefix bypass
+  (`C:\aptstack2`).
+- **Web console (#26-#27)**: throw `RuntimeException` objects instead of strings under PHP 8;
+  create `config\sessions` before `session_start()` so the CSRF token stays stable.
+- **Config / CLI (#28-#30)**: validate port range 1–65535; quote/spaces-safe `record`/`play`
+  including the 4th `httpsPort` argument; `Test-PortUp` now calls `EndConnect` on timeout.
+- **Download / paths (#31-#34)**: index dump filenames per step + `utf8mb4`; correct VS17 compiler
+  for PHP 8.4/8.5; bracket IPv6 `::1` for Apache `Listen` and PHP `-S`; reject aptstack bundle
+  root as `add app` source.
+- **Stability (#35-#38)**: ignore non-numeric PID files; recreate missing `www\app` junction on
+  `Switch-App`; add Git for Windows to `PATH` when running as a service; strict `[version]::TryParse`
+  in `Test-VersionNewer`.
+- **Docs (#39)**: UseCase diagram (`docs/diagrams/usecase.svg`, `.dot`, `.mmd`).
+- **Spaces & credentials (#40, #44)**: `Quote-Arg` / `Quote-ArgList` for every
+  `Start-Process -ArgumentList` call; MySQL clients now use a user-only `--defaults-extra-file`
+  instead of `-p<password>` in the process list.
+- **Clone / UNC (#41-#43)**: `.aptstack-version` stores the numeric version, not the folder name;
+  `clone mysql` auto-names against `data\` (and fixes numeric version bump); UNC paths accepted
+  with `..` traversal still blocked.
+- **Verification (#45)**: `add php <version>` automatically checks SHA256 against official
+  `sha256sum.txt` / CycloneDX SBOM; added `tests\test_all.ps1` including a mock E2E of
+  `migrate mysql` (dump -> stop -> switch -> start -> restore).
+
+### Added
+
+- `tests/test_all.ps1` — 34 checks (plus `-Live` upstream SHA256 check), runs on Windows
+  PowerShell 5.1 and PowerShell 7.
+
 ## 1.4.1 — 2026-12-14
 
 ### Fixed — issue #11 (blocked the cross-version PHP test flow)

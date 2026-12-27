@@ -94,7 +94,7 @@ PHP 8.3.36 · ZTS · mysqli/pdo_mysql/curl/gd/openssl/mbstring/intl/zip = loaded
 |---|---|---|---|
 | R1 | **`root/root` ค่าเริ่มต้น** | สูง | ยังไม่แก้ — **บังคับเปลี่ยนก่อนขึ้นจริง** (checklist) |
 | R2 | `config\stack.json` มีรหัสผ่าน DB **เปล่า** | สูง | อยู่ในโฟลเดอร์สิทธิ์ผู้ใช้; ห้ามแชร์โฟลเดอร์ / commit |
-| R3 | **binary โหลดจากเน็ตไม่ verify checksum อัตโนมัติ** | กลาง-สูง | มีแค่แนะนำให้เทียบ `sha256sum.txt` → **รายการงานค้าง** (review.md §4.4) |
+| R3 | binary โหลดจากเน็ตไม่ verify checksum อัตโนมัติ | กลาง-สูง | ✅ PHP 1.4.2: `add php <ver>` ตรวจ SHA256 อัตโนมัติ (sha256sum.txt / CycloneDX SBOM) · Apache/MariaDB ยังเช็คเอง (OFFLINE-DEPLOY.md) |
 | R4 | service รันเป็น **LocalSystem** | กลาง | ถ้า bundle ถูกแทรก = ได้สิทธิ์สูงสุด → รักษาสิทธิ์โฟลเดอร์, อย่าให้ user ทั่วไปเขียนได้ |
 | R5 | ยังไม่มี HTTPS โดยปริยาย | กลาง | ถ้าเปิดออกเน็ตต้อง `tls init/import` + reverse proxy |
 | R6 | phpMyAdmin อยู่ใน `www\` (ถ้ามี) | กลาง | เป็นเครื่องมือ admin บน port เดียวกับเว็บ → ควรใส่ auth/จำกัด IP หรือเอาออกบน production |
@@ -119,7 +119,7 @@ aptstack report              :: เก็บ HTML ไว้เป็นหลั
 
 - [ ] PHP patch + Thread Safe (ถ้าใช้ mod_php)
 - [ ] รหัสผ่าน DB เปลี่ยนแล้ว
-- [ ] checksum ของ binary ตรง (manual จนกว่าจะมี auto-verify)
+- [ ] checksum ของ binary ตรง (PHP auto-verify ตอน `add php <ver>` · Apache/MariaDB ตรวจเอง)
 - [ ] สิทธิ์โฟลเดอร์: เฉพาะ admin อ่าน-เขียน
 - [ ] ตรวจ logs หลัง patch หา IOC (memory-limit error, 500 ซ้ำ, PHPSESSID แปลก)
 - [ ] rotate secret ถ้าเว็บเคยเปิดออกอินเทอร์เน็ตก่อนหน้านี้

@@ -32,7 +32,16 @@ if (!$okIp) {
 }
 
 // ---- 2) session + CSRF token ----
-session_save_path($ROOT . '/config/sessions');
+// config/sessions อาจยังไม่มี (ก่อน start ครั้งแรก / กู้คืน bundle / ลบ config ทิ้ง)
+// ถ้าไม่สร้างเอง session_start() จะล้มเหลว -> token เปลี่ยนทุก request -> CSRF 403 ตลอด
+$sessDir = $ROOT . '/config/sessions';
+if (!is_dir($sessDir) && !@mkdir($sessDir, 0700, true) && !is_dir($sessDir)) {
+    http_response_code(500);
+    header('Content-Type: text/plain; charset=utf-8');
+    exit('500 — ไม่สามารถสร้างโฟลเดอร์ session (config/sessions)');
+}
+session_save_path($sessDir);
+ini_set('session.use_strict_mode', '1');
 session_start();
 if (empty($_SESSION['apt_tok'])) {
     $_SESSION['apt_tok'] = bin2hex(random_bytes(16));
@@ -121,26 +130,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         } elseif ($act === 'use_app') {
             $name = (string)($_POST['app'] ?? '');
             // ตรวจว่าเป็นชื่อที่มีจริงจริงเท่านั้น (กัน command injection)
-            if (!preg_match('/^[\w.\-]+$/', $name)) throw 'ชื่อ app ไม่ถูกต้อง';
-            if (!in_array($name, array_column($apps, 'name'), true)) throw 'ไม่พบ app ชื่อนี้';
+            if (!preg_match('/^[\w.\-]+$/', $name)) throw new RuntimeException('ชื่อ app ไม่ถูกต้อง');
+            if (!in_array($name, array_column($apps, 'name'), true)) throw new RuntimeException('ไม่พบ app ชื่อนี้');
             $out = apt_run(['use', $name]);
             $msg = "สลับแอป -> $name";
             $msg .= "\n\n" . $out;
         } elseif ($act === 'use_php') {
             $v = (string)($_POST['php'] ?? '');
-            if (!preg_match('/^\d+\.\d+\.\d+$/', $v)) throw 'เวอร์ชัน PHP ไม่ถูกต้อง';
-            if (!in_array($v, $phps, true)) throw 'ไม่พบ PHP เวอร์ชันนี้';
-            if (!php_is_supported($v)) throw 'PHP รุ่นนี้ยังไม่ patch RCE หรือ EOL — ห้ามสลับผ่าน console (ใช้ CLI พร้อมยืนยันเท่านั้น)';
+            if (!preg_match('/^\d+\.\d+\.\d+$/', $v)) throw new RuntimeException('เวอร์ชัน PHP ไม่ถูกต้อง');
+            if (!in_array($v, $phps, true)) throw new RuntimeException('ไม่พบ PHP เวอร์ชันนี้');
+            if (!php_is_supported($v)) throw new RuntimeException('PHP รุ่นนี้ยังไม่ patch RCE หรือ EOL — ห้ามสลับผ่าน console (ใช้ CLI พร้อมยืนยันเท่านั้น)');
             $out = apt_run(['use', 'php', $v]);
             $msg = "สลับ PHP -> $v";
             $msg .= "\n\n" . $out;
         } elseif ($act === 'logs') {
             $k = (string)($_POST['kind'] ?? 'all');
-            if (!in_array($k, ['apache', 'mysql', 'php', 'all'], true)) throw 'kind ไม่ถูกต้อง';
+            if (!in_array($k, ['apache', 'mysql', 'php', 'all'], true)) throw new RuntimeException('kind ไม่ถูกต้อง');
             $out = apt_run(['logs', $k, '30']);
             $msg = "log ($k):\n\n" . $out;
         } else {
-            throw 'ไม่รู้จักคำสั่งนี้';
+            throw new RuntimeException('ไม่รู้จักคำสั่งนี้');
         }
     } catch (Throwable $e) {
         $err = $e->getMessage();
