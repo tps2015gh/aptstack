@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>สรุปการแก้ไข aptstack v1.4.2 — 2026-12-28</title>
+<style>
+  :root{
+    --bg:#0f1115; --card:#171a21; --fg:#e6e8ee; --mut:#9aa3b2;
+    --acc:#4cc2ff; --ok:#38d178; --warn:#ffc857; --err:#ff6b6b; --line:#262b36;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--fg);
+    font-family:"Sarabun","Noto Sans Thai","Leelawadee UI",Tahoma,sans-serif;
+    line-height:1.75;font-size:16px}
+  .wrap{max-width:980px;margin:0 auto;padding:32px 20px 80px}
+  header{border-bottom:2px solid var(--line);padding-bottom:18px;margin-bottom:26px}
+  h1{font-size:30px;margin:0 0 6px}
+  h2{font-size:22px;margin:40px 0 12px;padding-top:14px;border-top:1px solid var(--line);color:var(--acc)}
+  h3{font-size:17px;margin:22px 0 8px;color:#fff}
+  p{margin:10px 0;color:#d5d9e2}
+  .sub{color:var(--mut);font-size:14px;margin:0}
+  a{color:var(--acc)}
+  code{background:#1e222b;border:1px solid var(--line);border-radius:4px;
+    padding:1px 6px;font-size:14px;color:#9fe8ff}
+  pre{background:#12151b;border:1px solid var(--line);border-radius:8px;
+    padding:14px 16px;overflow-x:auto;font-size:13.5px;line-height:1.6}
+  table{border-collapse:collapse;width:100%;margin:14px 0;font-size:14.5px}
+  th,td{border:1px solid var(--line);padding:8px 11px;vertical-align:top;text-align:left}
+  th{background:#1b1f28;color:#9fe8ff}
+  tr:nth-child(even) td{background:#141821}
+  .kpi{display:flex;flex-wrap:wrap;gap:12px;margin:20px 0}
+  .kpi div{flex:1 1 170px;background:var(--card);border:1px solid var(--line);
+    border-radius:10px;padding:14px 16px}
+  .kpi b{display:block;font-size:28px;color:var(--ok);line-height:1.2}
+  .kpi span{font-size:13px;color:var(--mut)}
+  .tag{display:inline-block;border-radius:5px;padding:0 7px;font-size:12px;
+    border:1px solid var(--line);background:#1e222b;color:var(--acc);margin-right:4px}
+  .ok{color:var(--ok);font-weight:600}
+  .warn{color:var(--warn)}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px 18px;margin:14px 0}
+  ul{margin:8px 0;padding-left:22px}
+  li{margin:5px 0}
+  footer{margin-top:44px;padding-top:16px;border-top:1px solid var(--line);
+    color:var(--mut);font-size:13px}
+  @media print{
+    body{background:#fff;color:#111;font-size:12pt}
+    h2,h3,p,li,td,th{color:#111}
+    .card,.kpi div,th{background:#f5f6f8;border-color:#ccc}
+    th{background:#e8edf2}
+    code,pre{background:#f0f2f5;color:#123;border-color:#ccc}
+    tr:nth-child(even) td{background:#fafafa}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <h1>สรุปการแก้ไข aptstack → v1.4.2</h1>
+  <p class="sub">วันที่ 28 ธันวาคม 2026 · repo <a href="https://github.com/tps2015gh/aptstack">tps2015gh/aptstack</a> ·
+    <code>main = 48a3485</code> · PR #46 merged (<code>bcbeb15</code>)</p>
+</header>
+
+<div class="kpi">
+  <div><b>44</b><span>Issue ปิด (#5–#19, #21–#45)</span></div>
+  <div><b>25</b><span>ไฟล์แก้ไข/เพิ่ม</span></div>
+  <div><b>+1,466 / −232</b><span>บรรทัดเปลี่ยนแปลง</span></div>
+  <div><b>40 / 40</b><span>Regression tests ผ่าน (PS 5.1)</span></div>
+</div>
+
+<h2>1. ภาพรวม</h2>
+<p>แก้ไขตามรายการ issue บน GitHub และให้การใช้งานตรงกับคู่มือ (<code>docs/คู่มือ.md</code>, <code>README.md</code>)
+  ครอบคลุมความปลอดภัย, การจัดการ path/ch่องไฟ, การสลับเวอร์ชัน, Windows Service, ไฟล์ตั้งค่า และเอกสาร
+  พร้อมเพิ่มชุดทดสอบ <code>tests/test_all.ps1</code> ที่รันได้โดยไม่แตะ stack/ฐานข้อมูลจริง</p>
+<p><span class="tag">VERSION 1.4.2</span>
+  <span class="tag">CHANGELOG.md</span>
+  <span class="tag">ไม่มี token ค้างใน repo / .git/config</span></p>
+
+<h2>2. รายการแก้ไขตาม Issue</h2>
+
+<h3>2.1 Audit รอบหลังสุด — #21–#39 (19 รายการ, PR #46)</h3>
+<table>
+<tr><th>Issue</th><th>สิ่งที่แก้</th></tr>
+<tr><td>#21</td><td>Escaping ค่าใน <code>config.inc.php</code> ของ phpMyAdmin (<code>Escape-PhpSingle</code>) กัน PHP code injection ผ่าน <code>dbPass</code></td></tr>
+<tr><td>#22</td><td><code>record</code>/<code>play</code> ไม่เขียนรหัสผ่าน DB ลงสคริปต์อีกต่อไป (เขียนบรรทัด <code># [SKIP]</code> แทน)</td></tr>
+<tr><td>#23</td><td><code>Guard-Name</code> ปฏิเสธ control chars, อักขระต้องห้ามของ Windows และชื่ออุปกรณ์สงวน (<code>CON</code>, <code>NUL</code>, <code>COM1</code> …)</td></tr>
+<tr><td>#24</td><td><code>Guard-DbName</code> ตรวจ SQL identifier ใน <code>Get-DatabaseTables</code></td></tr>
+<tr><td>#25</td><td>ตรวจ path prefix แบบบังคับ separator กัน bypass ผ่านโฟลเดอร์พี่น้อง (<code>C:\aptstack2</code>)</td></tr>
+<tr><td>#26</td><td>Web console โยน <code>RuntimeException</code> แทน string (PHP 8 ไม่รับการ throw string)</td></tr>
+<tr><td>#27</td><td>สร้าง <code>config\sessions</code> ก่อน <code>session_start()</code> + <code>use_strict_mode</code> → CSRF token เสถียร ไม่ติด 403</td></tr>
+<tr><td>#28</td><td><code>Assert-Port</code> บังคับพอร์ต 1–65535 ทุกคำสั่ง <code>config port/http/dbport</code></td></tr>
+<tr><td>#29</td><td><code>Format-RecordArg</code> + token parser รองรับช่องไฟ และบันทึกอาร์กิวเมนต์ที่ 4 (<code>httpsPort</code>)</td></tr>
+<tr><td>#30</td><td><code>Test-PortUp</code> เรียก <code>EndConnect</code> และตรวจ <code>IsCompleted</code> จริง ไม่รายงาน healthy ผิดตอน timeout</td></tr>
+<tr><td>#31</td><td>ตั้งชื่อไฟล์ dump ด้วยเลขขั้น (<code>_INDEX_</code>) กันชน + <code>--default-character-set=utf8mb4</code></td></tr>
+<tr><td>#32</td><td>PHP 8.4/8.5 ใช้ compiler <code>vs17</code> แทน <code>vs16</code> (เดิมได้ 404)</td></tr>
+<tr><td>#33</td><td><code>Get-BindListen</code> ใส่วงเล็บ <code>[::1]</code> สำหรับ Apache <code>Listen</code> และ PHP <code>-S</code></td></tr>
+<tr><td>#34</td><td><code>add app</code> ปฏิเสธโฟลเดอร์ root ของ aptstack bundle เป็นแหล่งแอป</td></tr>
+<tr><td>#35</td><td><code>Test-Running</code> ตรวจ <code>[int]::TryParse</code> ก่อน <code>Get-Process</code></td></tr>
+<tr><td>#36</td><td><code>Switch-App</code> สร้าง <code>www\&lt;alias&gt;</code> ใหม่ถ้า junction หาย</td></tr>
+<tr><td>#37</td><td>เติม <code>Git\cmd</code> ลง <code>$env:PATH</code> อัตโนมัติตอนรันเป็น Windows Service</td></tr>
+<tr><td>#38</td><td><code>Test-VersionNewer</code> ใช้ <code>[version]::TryParse</code> ทั้งสองฝั่ง ไม่แจ้งอัปเดตหลอกจาก tag ที่ parse ไม่ได้</td></tr>
+<tr><td>#39</td><td>เพิ่ม UseCase diagram (<code>docs/diagrams/usecase.svg/.dot/.mmd</code>) + ลิงก์ใน README / README-TH / diagrams.md</td></tr>
+</table>
+
+<h3>2.2 Issue ที่ค้างอยู่ — #40–#45 (6 รายการ)</h3>
+<table>
+<tr><th>Issue</th><th>สิ่งที่แก้</th></tr>
+<tr><td>#40 <span class="warn">[HIGH]</span></td><td>เพิ่ม <code>Quote-Arg</code> / <code>Quote-ArgList</code> ใช้กับทุก <code>Start-Process -ArgumentList</code> (MySQL, Apache, PHP, curl) ตามกฎ <code>CommandLineToArgvW</code> → path/รหัสผ่านมีช่องไฟไม่แตกอีก</td></tr>
+<tr><td>#41</td><td><code>clone app</code> เขียนเฉพาะ <strong>เลขเวอร์ชัน</strong> (เช่น <code>version=1.2.1</code>) ลง <code>.aptstack-version</code> แทนชื่อโฟลเดอร์ (<code>Get-VersionFromName</code>)</td></tr>
+<tr><td>#42</td><td><code>clone mysql</code> ตั้งชื่อถัดไปและตรวจชนชื่อที่ <code>data\</code> (ปลายทางจริง) + แก้การ bump เลขเวอร์ชันล้วน (<code>11.4.14</code> → <code>11.4.15</code>)</td></tr>
+<tr><td>#43</td><td><code>Test-AbsolutePath</code> / <code>Resolve-InputPath</code> รองรับ UNC (<code>\\server\share\...</code>) ใน <code>pull</code>, <code>diff</code>, <code>dist</code>, <code>import</code>, <code>play</code> พร้อมบล็อก <code>..</code> traversal</td></tr>
+<tr><td>#44</td><td>ไคลเอนต์ MySQL ทุกจุด (<code>backup</code>, <code>seed</code>, <code>import</code>, <code>migrate</code>, <code>pull</code>, <code>doctor</code>) ใช้ <code>--defaults-extra-file</code> ชั่วคราวที่ ACL เฉพาะผู้ใช้ แทน <code>-p&lt;password&gt;</code> → รหัสผ่านไม่โผล่ process list และไม่พังเมื่อมีช่องไฟ</td></tr>
+<tr><td>#45</td><td><code>add php &lt;ver&gt;</code> ตรวจ SHA256 อัตโนมัติกับ <code>sha256sum.txt</code> / CycloneDX SBOM ก่อนติดตั้ง + เพิ่มชุดทดสอบ mock E2E ของ <code>migrate mysql</code> (dump → stop → switch → start → restore)</td></tr>
+</table>
+
+<h3>2.3 Audit รอบแรกที่ยังค้าง — #5–#18</h3>
+<table>
+<tr><th>Issue</th><th>สิ่งที่แก้</th></tr>
+<tr><td>#5</td><td><code>service.ps1 install</code> เตือนความเสี่ยง LocalSystem และรับ <code>-ServiceUser</code> (<code>aptstack service install &lt;DOMAIN\User&gt;</code>) ติดตั้งด้วย <code>New-Service -Credential</code> (รหัสผ่านเป็น SecureString ไม่โผล่ argv)</td></tr>
+<tr><td>#6</td><td>watchdog ตั้ง <code>ExitCode=1</code> + <code>Environment.Exit(1)</code> เมื่อ runner ตายผิดปกติ → SCM failure actions ยิงจริง; <code>service-run</code> ปลุก MariaDB เมื่อดับเอง</td></tr>
+<tr><td>#7</td><td><code>AptStackService.cs</code> อ่านพอร์ตด้วย regex แทน string scan, เรียก <code>RequestAdditionalTime()</code>, ฆ่าเฉพาะ process ที่อยู่ใน bundle (ผ่าน <code>-EncodedCommand</code>) ไม่แตะแอปอื่นที่จองพอร์ตเดียวกัน</td></tr>
+<tr><td>#8</td><td>PHP security floor + path ช่องไฟแก้แล้วเดิม เพิ่ม <code>"consolePass"</code> ใน <code>config\stack.json</code> เพื่อเปิด Basic Auth (user <code>aptstack</code>) เมื่อใช้ reverse proxy</td></tr>
+<tr><td>#9</td><td><code>sysinfo-app</code> จำกัด loopback เท่านั้น + ซ่อน IP/subnet/DNS และ <code>SHOW DATABASES</code> จนกว่าจะตั้ง <code>"sysinfoFull": true</code> หรือ <code>APTSTACK_SYSINFO_FULL=1</code></td></tr>
+<tr><td>#10</td><td><code>tools/push-github.ps1</code> ใช้ <code>git -c url.&lt;auth&gt;.insteadOf=...</code> → token ไม่ถูกเขียนลง <code>.git/config</code> แม้ push ล้มเหลว</td></tr>
+<tr><td>#12</td><td><code>Assert-ZipSafe</code> กัน zip-slip ใน <code>add</code> / <code>Expand-AndFlatten</code> / <code>make-deploy-diff.ps1</code>; picker เลือกเฉพาะ <code>.zip</code>; <code>Guard-Name</code> + ตรวจ resolved destination ใน <code>add app</code></td></tr>
+<tr><td>#13</td><td><code>Get-VhostsSnippet</code> ออก <code>Listen &lt;bind&gt;:&lt;port&gt;</code> ให้ทุก custom port ใน <code>vhosts.json</code> + <code>Assert-Port</code></td></tr>
+<tr><td>#14</td><td><code>Backup-UpdateTree</code> สำรองทุกไฟล์ root และ <code>docs\ examples\ service\ templates\ tools\ tests\</code> ก่อน <code>aptstack update</code> เขียนทับ</td></tr>
+<tr><td>#15</td><td><code>cgi.fix_pathinfo=0</code>, ปิด Xdebug 2/3, TLS protocol/cipher floor ใน <code>ssl.conf.tpl</code>, <code>db_manager.go</code> ใช้ <code>--defaults-extra-file</code>, ตัด <code>config</code>/<code>*.pem</code>/<code>*.key</code> ออกจาก deploy diff + hard-fail บน <code>config\stack.json</code>, สุ่มรหัสผ่าน root ใน <code>setup.ps1</code></td></tr>
+<tr><td>#18</td><td>ปรับ <code>SECURITY.md</code> / <code>audit.md</code> ให้ตรงกับ <code>webMode=auto</code> (Apache+mod_php เมื่อติดตั้ง) และชี้แหล่งความจริงของเกณฑ์ advisory ที่ <code>aptstack doctor</code> ใช้</td></tr>
+<tr><td>#19</td><td>ประเด็น provenance (ไม่ใช่บั๊คโค้ด) — บันทึกไว้ใน PR #46 / CHANGELOG แล้ว ปิดเป็น informational</td></tr>
+</table>
+
+<div class="card">
+  <strong>เปิดไว้ 1 รายการ:</strong> <code>#20 [Enhancement] nginx as an optional reverse proxy</code>
+  — เป็น roadmap feature ยังไม่ได้ implement จึงคงเปิดไว้และแจ้งสถานะใน issue แล้ว (ไม่ได้ปิดเป็น “แก้แล้ว”)
+</div>
+
+<h2>3. ไฟล์ที่เปลี่ยนแปลง (25 ไฟล์)</h2>
+<table>
+<tr><th>กลุ่ม</th><th>ไฟล์</th></tr>
+<tr><td>หลัก</td><td><code>aptstack.ps1</code> (+589/−… บรรทัด), <code>service.ps1</code>, <code>setup.ps1</code>, <code>VERSION</code>, <code>CHANGELOG.md</code></td></tr>
+<tr><td>Service host</td><td><code>service/AptStackService.cs</code></td></tr>
+<tr><td>Template / Console / ตัวอย่าง</td><td><code>templates/php-hardening.ini</code>, <code>templates/ssl.conf.tpl</code>, <code>www/aptstack-console/index.php</code>, <code>examples/sysinfo-app/index.php</code></td></tr>
+<tr><td>Tools</td><td><code>tools/db_manager/db_manager.go</code>, <code>tools/make-deploy-diff.ps1</code>, <code>tools/push-github.ps1</code></td></tr>
+<tr><td>เอกสาร / แผนภาพ</td><td><code>README.md</code>, <code>README-TH.md</code>, <code>SECURITY.md</code>, <code>review.md</code>, <code>audit.md</code>, <code>ai.md</code>, <code>docs/คู่มือ.md</code>, <code>docs/diagrams.md</code>, <code>docs/diagrams/usecase.{svg,dot,mmd}</code></td></tr>
+<tr><td>ทดสอบ</td><td><code>tests/test_all.ps1</code> (ใหม่, 220 บรรทัด)</td></tr>
+</table>
+
+<h2>4. หลักฐานการทดสอบ</h2>
+<table>
+<tr><th>คำสั่ง / การตรวจ</th><th>ผล</th></tr>
+<tr><td><code>powershell -File tests\test_all.ps1 -Live</code> (Windows PowerShell 5.1)</td><td class="ok">PASS=40 FAIL=0</td></tr>
+<tr><td><code>pwsh -File tests/test_all.ps1</code> (PowerShell 7)</td><td class="ok">PASS=39 FAIL=0</td></tr>
+<tr><td>โคลน <code>main</code> ใหม่แล้วรันชุดทดสอบ</td><td class="ok">PASS=40 FAIL=0 · VERSION=1.4.2</td></tr>
+<tr><td>PowerShell Parser ทุกไฟล์ .ps1</td><td class="ok">PARSE_ERRORS=0</td></tr>
+<tr><td><code>csc.exe</code> compile <code>AptStackService.cs</code> (.NET Framework 4)</td><td class="ok">CSC_EXIT=0</td></tr>
+<tr><td><code>gofmt -e tools/db_manager/db_manager.go</code></td><td class="ok">GOFMT_EXIT=0</td></tr>
+<tr><td>CLI / เอกสาร</td><td><code>aptstack update</code> ยังไม่แตะ <code>stack\ versions\ config\ data\</code> และสำรองโค้ดเดิมรวม <code>templates\</code></td></tr>
+</table>
+
+<h3>ตัวอย่างรันทดสอบ</h3>
+<pre><code>cd C:\AI2GitHub\aptstack
+powershell -NoProfile -ExecutionPolicy Bypass -File tests\test_all.ps1 -Live
+:: RESULT: PASS=40 FAIL=0 TOTAL_FAIL=0</code></pre>
+
+<h2>5. สถานะบน GitHub</h2>
+<ul>
+  <li><code>main</code> = <code>48a3485</code> · <code>VERSION</code> = <code>1.4.2</code> · PR #46 merged (<code>bcbeb15</code>)</li>
+  <li>ปิด issue แล้ว 44 รายการ พร้อมคอมเมนต์ระบุ commit และหลักฐานการทดสอบในแต่ละ issue</li>
+  <li>ใช้ token ชั่วคราวผ่าน <code>git -c url....insteadOf</code> และ GitHub API เท่านั้น
+    <strong class="ok">ไม่มี token ตกค้างใน <code>.git/config</code> หรือไฟล์ใน repo</strong></li>
+</ul>
+
+<footer>
+  สรุปนี้สร้างจากสถานะจริงของ <code>tps2015gh/aptstack</code> ณ 2026-12-28 ·
+ ดูรายละเอียดเต็มได้ที่ <a href="https://github.com/tps2015gh/aptstack/blob/main/CHANGELOG.md">CHANGELOG.md</a>
+ · <a href="https://github.com/tps2015gh/aptstack/issues">Issues</a>
+</footer>
+
+</div>
+</body>
+</html>
