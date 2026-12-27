@@ -62,6 +62,19 @@ issues and discussions — e.g. *"the S6 junction still points at the old versio
 
 ---
 
+## Use case diagram
+
+![aptstack use case diagram](docs/diagrams/usecase.svg)
+
+Who calls what: **Developer / Admin** (`init`, `add`, `use`, `start`, `config`, `db`, `doctor`, `record/play`, `update`) ·
+**SysAdmin / Deployer** (`migrate`, `clone`, `dump`, `pull`, `dist`, `diff`, `report`, `setup/service`) ·
+**Web Console user** (`127.0.0.1` only) · **Windows SCM / Task Scheduler** (service + start) ·
+**GitHub Releases** (`update`). Orange use cases mark the components audited/fixed in the 1.4.1 review.
+
+Full diagrams + Mermaid source: [docs/diagrams.md](docs/diagrams.md) · editable source: [`docs/diagrams/usecase.dot`](docs/diagrams/usecase.dot)
+
+---
+
 ## Quick start
 
 ```cmd

@@ -1,0 +1,55 @@
+
+digraph UseCase_AptStack {
+  graph [rankdir=LR, bgcolor="#f5f0e8", fontname="Noto Sans Thai", label="Use Case Diagram — aptstack 1.4.1 (tps2015gh/aptstack)\nActor / ระบบ / Use Case", labelloc=t, fontsize=18, pad=0.4, ranksep=1.1, nodesep=0.35];
+  node [fontname="Noto Sans Thai", fontsize=10];
+  edge [fontname="Noto Sans Thai", fontsize=9, color="#2d2d2d", arrowsize=0.7];
+
+  subgraph cluster_sys {
+    label="AptStack System (aptstack.ps1 + aptstack.cmd)";
+    fontsize=14; fontname="Noto Sans Thai"; color="#2d2d2d"; penwidth=2.5;
+    style="rounded,filled"; fillcolor="#fffdf8";
+
+    UC_INIT  [label="เริ่มต้นโปรเจกต์\n(init / seed)", shape=ellipse, style=filled, fillcolor="#dceeff"];
+    UC_STACK [label="เพิ่ม / ลบ PHP, MariaDB,\nApache (add php / add mysql)", shape=ellipse, style=filled, fillcolor="#dceeff"];
+    UC_APP   [label="เพิ่ม / ลบแอป\n(add app / remove app)", shape=ellipse, style=filled, fillcolor="#dceeff"];
+    UC_USE   [label="สลับเวอร์ชันแอป / rollback\n(use <name> / use -)", shape=ellipse, style=filled, fillcolor="#dceeff"];
+    UC_START [label="เริ่ม / หยุด stack\n(start / stop / restart)", shape=ellipse, style=filled, fillcolor="#dceeff"];
+    UC_CFG   [label="ตั้งค่า port / bind / TLS\n(config / tls)", shape=ellipse, style=filled, fillcolor="#dceeff"];
+    UC_DB    [label="จัดการฐานข้อมูล\n(db set-root / add-user / import)", shape=ellipse, style=filled, fillcolor="#dceeff"];
+    UC_OPT   [label="ย้าย / โคลน / สำรอง\n(migrate / clone / dump / pull)", shape=ellipse, style=filled, fillcolor="#dceeff"];
+    UC_DEP   [label="แจกจ่าย / เปรียบเทียบ\n(dist / diff / report)", shape=ellipse, style=filled, fillcolor="#dceeff"];
+    UC_CHK   [label="ตรวจสุขภาพ / ความปลอดภัย\n(doctor / info / version)", shape=ellipse, style=filled, fillcolor="#dceeff"];
+    UC_UPD   [label="อัปเดตตัว aptstack\n(update)", shape=ellipse, style=filled, fillcolor="#dceeff"];
+    UC_REC   [label="บันทึก / เล่นคำสั่งซ้ำ\n(record / play)", shape=ellipse, style=filled, fillcolor="#ffe8cc"];
+    UC_SVC   [label="ติดตั้ง / ถอน Windows Service\n(setup / service)", shape=ellipse, style=filled, fillcolor="#dceeff"];
+    UC_CON   [label="จัดการ عبر Web Console\n(aptstack-console/index.php)", shape=ellipse, style=filled, fillcolor="#ffe8cc"];
+
+    UC_INIT -> UC_START [style=dashed, label="<<include>>"];
+    UC_USE  -> UC_START [style=dashed, label="<<include>>"];
+    UC_START -> UC_CHK  [style=dashed, label="health probe"];
+    UC_REC  -> UC_DB    [style=dotted, label="<<extend>> เฉพาะคำสั่งที่ปลอดภัย"];
+  }
+
+  actor ADMIN [label="Developer / Admin\n(Command line)", shape=box, width=1.6, height=0.9, style="rounded,filled", fillcolor="#ffd966", penwidth=2];
+  actor OPS   [label="SysAdmin / Deployer", shape=box, width=1.6, height=0.9, style="rounded,filled", fillcolor="#ffd966", penwidth=2];
+  actor WEB   [label="ผู้ใช้ Web Console\n(127.0.0.1)", shape=box, width=1.6, height=0.9, style="rounded,filled", fillcolor="#ffd966", penwidth=2];
+  actor WIN   [label="Windows SCM /\nTask Scheduler", shape=box, width=1.6, height=0.9, style="rounded,filled", fillcolor="#e0e0e0", penwidth=2];
+  actor GH    [label="GitHub Releases\n(tps2015gh/aptstack)", shape=box, width=1.6, height=0.9, style="rounded,filled", fillcolor="#e0e0e0", penwidth=2];
+
+  ADMIN -> UC_INIT; ADMIN -> UC_STACK; ADMIN -> UC_APP; ADMIN -> UC_USE;
+  ADMIN -> UC_START; ADMIN -> UC_CFG; ADMIN -> UC_DB; ADMIN -> UC_REC; ADMIN -> UC_CHK;
+  OPS   -> UC_OPT; OPS -> UC_DEP; OPS -> UC_SVC; OPS -> UC_USE;
+  WEB   -> UC_CON;
+  WIN   -> UC_SVC; WIN -> UC_START;
+  GH    -> UC_UPD;
+  ADMIN -> UC_UPD;
+
+  subgraph cluster_note {
+    label="สี / สัญลักษณ์";
+    fontsize=10; color="#888888"; style=rounded;
+    n1 [label="สีฟ้า = Use Case เดิม", shape=ellipse, fillcolor="#dceeff", style=filled, fontsize=9];
+    n2 [label="สีส้ม = จุดที่พบ/แก้บั๊กในรอบนี้", shape=ellipse, fillcolor="#ffe8cc", style=filled, fontsize=9];
+    n3 [label="สีเหลือง = Actor (คน) · สีเทา = ระบบภายนอก", shape=box, style="rounded,filled", fillcolor="#ffd966", fontsize=9];
+    n1 -> n2 [style=invis]; n2 -> n3 [style=invis];
+  }
+}

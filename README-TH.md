@@ -66,6 +66,16 @@ aptstack info           :: root + app ที่ใช้ + php/apache/mysql ท�
 
 ---
 
+## Use Case Diagram (ใครเรียกคำสั่งอะไร)
+
+![Use Case Diagram](docs/diagrams/usecase.svg)
+
+Actor หลัก: **Developer/Admin (CLI)** · **SysAdmin/Deployer** · **ผู้ใช้ Web Console (`127.0.0.1`)** · **Windows SCM / Task Scheduler** · **GitHub Releases**
+สีฟ้า = Use Case เดิม · สีส้ม = จุดที่พบ/แก้บั๊กในรอบ audit (`record/play`, `Web Console`)
+ดูไดอะแกรมอื่น ๆ + Mermaid ได้ที่ [docs/diagrams.md](docs/diagrams.md) · แก้ภาพได้จาก [`docs/diagrams/usecase.dot`](docs/diagrams/usecase.dot)
+
+---
+
 ## เริ่มใช้ 4 คำสั่ง
 
 ```cmd

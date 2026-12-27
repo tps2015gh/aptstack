@@ -143,5 +143,43 @@ flowchart LR
 | [version-switch.svg](diagrams/version-switch.svg) | junction สลับ + rollback + จัดการเวอร์ชัน |
 | [dev-vs-prod.svg](diagrams/dev-vs-prod.svg) | notebook vs server · ไม่ใช้ nginx · service ไม่บังคับ |
 | [deploy-dist.svg](diagrams/deploy-dist.svg) | dist → copy-paste → use/start/doctor |
+| [usecase.svg](diagrams/usecase.svg) | Use Case Diagram — Actor ↔ คำสั่ง/ฟังก์ชันของระบบ (`usecase.dot`, `usecase.mmd` เป็นซอร์ส) |
 
 **อัปเดตขนาด/พื้นที่:** `aptstack size` (CLI) · `aptstack report` (HTML พิมพ์ได้)
+
+---
+
+## 8. Use Case Diagram (ใครเรียกคำสั่งอะไร)
+
+![usecase](diagrams/usecase.svg)
+
+```mermaid
+flowchart LR
+  subgraph A["AptStack System"]
+    U1([init / seed]) --> U5([start / stop])
+    U2([add php / mysql / apache]) --> U5
+    U3([add app / remove app]) --> U4([use &lt;ver&gt; / rollback])
+    U4 --> U5
+    U5 --> U11([doctor / health probe])
+    U6([config port / bind / TLS])
+    U7([db set-root / add-user / import])
+    U8([migrate / clone / dump / pull])
+    U9([dist / diff / report])
+    U10([update from GitHub])
+    U12([record / play])
+    U13([setup / Windows Service])
+    U14([Web Console])
+  end
+  DEV[Developer / Admin] --> U1 & U2 & U3 & U4 & U5 & U6 & U7 & U10 & U11 & U12
+  OPS[SysAdmin / Deployer] --> U8 & U9 & U13 & U4
+  WEB[ผู้ใช้ Web Console] --> U14
+  SCM[Windows SCM] --> U13 & U5
+  GH[GitHub Releases] --> U10
+  classDef flagged fill:#ffe8cc,stroke:#2d2d2d,stroke-width:2px;
+  class U12,U14 flagged;
+```
+
+Actor หลัก: **Developer/Admin (CLI)** · **SysAdmin/Deployer** · **ผู้ใช้ Web Console (127.0.0.1)** · **Windows SCM / Task Scheduler** · **GitHub Releases**
+สีฟ้า = Use Case เดิม · สีส้ม = จุดที่พบ/แก้บั๊กในรอบ audit (`record/play`, `Web Console`)
+
+สร้างซอร์ส/ภาพใหม่ได้ด้วย `dot -Tsvg docs/diagrams/usecase.dot -o docs/diagrams/usecase.svg`

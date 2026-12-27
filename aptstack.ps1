@@ -38,6 +38,12 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+# Git for Windows มักไม่ได้อยู่ใน PATH ตอนรันจาก service / Task Scheduler -> เติมเองถ้าพบ
+if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
+    foreach ($gd in @("$env:ProgramFiles\Git\cmd", "${env:ProgramFiles(x86)}\Git\cmd", "$env:LOCALAPPDATA\Programs\Git\cmd")) {
+        if ($gd -and (Test-Path (Join-Path $gd 'git.exe'))) { $env:PATH = "$gd;$env:PATH"; break }
+    }
+}
 $Root = $PSScriptRoot
 if (-not $Root) { $Root = Split-Path -Parent $MyInvocation.MyCommand.Path }
 
@@ -58,6 +64,7 @@ $Script:P = @{
     Certs     = Join-Path $Root 'config\certs'
     Runtime   = Join-Path $Root 'config'
     Pids      = Join-Path $Root 'config\pids'
+    Sessions  = Join-Path $Root 'config\sessions'
     Tmp       = Join-Path $Root 'config\tmp'
     Logs      = Join-Path $Root 'logs'
     Templates = Join-Path $Root 'templates'
@@ -91,7 +98,7 @@ function Write-Err2($t) { Write-Host "  [ERR]  $t" -ForegroundColor Red }
 function Write-Info($t) { Write-Host "         $t" -ForegroundColor Gray }
 
 function Ensure-Dirs {
-    foreach ($k in @('Stack', 'PhpRoot', 'MySqlRoot', 'ApacheRoot', 'Versions', 'Www', 'Data', 'Dumps', 'ConfigDir', 'Certs', 'Runtime', 'Pids', 'Tmp', 'Logs', 'Templates', 'Downloads')) {
+    foreach ($k in @('Stack', 'PhpRoot', 'MySqlRoot', 'ApacheRoot', 'Versions', 'Www', 'Data', 'Dumps', 'ConfigDir', 'Certs', 'Runtime', 'Pids', 'Sessions', 'Tmp', 'Logs', 'Templates', 'Downloads')) {
         $p = $Script:P[$k]
         if (-not (Test-Path $p)) { New-Item -ItemType Directory -Path $p -Force | Out-Null }
     }
@@ -462,6 +469,13 @@ function Get-BindAddress($cfg) {
     return $b.Trim()
 }
 
+function Get-BindListen($cfg) {
+    # Apache Listen ต้องใส่วงเล็บเหลี่ยมสำหรับ IPv6 literal (Listen [::1]:8077)
+    $b = Get-BindAddress $cfg
+    if ($b -eq '::1') { return '[::1]' }
+    return $b
+}
+
 function Get-BindRequire($cfg) {
     # loopback = Require local | ผูกทุก interface = ต้องอนุญาตคำขอจาก LAN ด้วย
     $b = Get-BindAddress $cfg
@@ -501,7 +515,7 @@ function Get-CertSnippet($cfg) {
     $m = @{
         '{{APACHE_DIR}}'  = $(if ($apache) { ($apache.Dir -replace '\\', '/') } else { '' })
         '{{HTTPS_PORT}}'  = "$($cfg.httpsPort)"
-        '{{BIND}}'        = (Get-BindAddress $cfg)
+        '{{BIND}}'        = (Get-BindListen $cfg)
         '{{REQUIRE}}'     = (Get-BindRequire $cfg)
         '{{WWW}}'         = ($Script:P.Www -replace '\\', '/')
         '{{LOGS}}'        = ($Script:P.Logs -replace '\\', '/')
@@ -604,7 +618,7 @@ function New-HttpdConf($cfg, $php, $apacheHit) {
         '{{WWW}}'        = ($Script:P.Www -replace '\\', '/')
         '{{LOGS}}'       = ($Script:P.Logs -replace '\\', '/')
         '{{PORT}}'       = "$($cfg.httpPort)"
-        '{{BIND}}'       = (Get-BindAddress $cfg)
+        '{{BIND}}'       = (Get-BindListen $cfg)
         '{{REQUIRE}}'    = (Get-BindRequire $cfg)
     }
     foreach ($k in $map.Keys) { $conf = $conf.Replace($k, $map[$k]) }
@@ -650,6 +664,20 @@ function Get-PhpRisk($ver) {
     }
     if ($v -lt $Script:EolBelow) { return 'EOL' }
     return $null
+}
+
+function Escape-PhpSingle([string]$s) {
+    # escapes สำหรับ PHP single-quoted literal (กัน config.inc.php พัง / PHP injection)
+    $v = "$s"
+    return ($v -replace '\\', '\\' -replace "'", "\'")
+}
+
+function Get-PmaBlowfish($cfg) {
+    # secret คงที่ต่อ install (ไม่งั้น db set-root ทุกครั้ง cookie phpMyAdmin จะหมดอายุ)
+    $bytes = [Text.Encoding]::UTF8.GetBytes("aptstack-pma|$($cfg.dbUser)|$($cfg.dbPass)|$($cfg.dbPort)")
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { $hash = $sha.ComputeHash($bytes) } finally { $sha.Dispose() }
+    return (($hash[0..15] | ForEach-Object { $_.ToString('x2') }) -join '')
 }
 
 # ---------------------------------------------------------------- ini
@@ -889,7 +917,12 @@ function Test-Running($name) {
     if (-not $s) { return $null }
     $s = $s.Trim()
     if (-not $s) { return $null }
-    $p = Get-Process -Id ([int]$s) -ErrorAction SilentlyContinue
+    $pidNum = 0
+    if (-not ([int]::TryParse($s, [ref]$pidNum)) -or $pidNum -le 0) {
+        Remove-Item $f -Force -ErrorAction SilentlyContinue
+        return $null
+    }
+    $p = Get-Process -Id $pidNum -ErrorAction SilentlyContinue
     if (-not $p) {
         Remove-Item $f -Force -ErrorAction SilentlyContinue
         return $null
@@ -1161,7 +1194,7 @@ function Start-Web($cfg) {
 
     $ini = New-PhpIni $php.Dir
     $router = Join-Path $Script:P.Www 'router.php'
-    $argList = @('-c', $ini, '-S', "127.0.0.1:$($cfg.httpPort)", '-t', $Script:P.Www)
+    $argList = @('-c', $ini, '-S', "$(Get-BindListen $cfg):$($cfg.httpPort)", '-t', $Script:P.Www)
     if (Test-Path $router) { $argList += $router }
 
     $p = Start-Process -FilePath $php.Exe -ArgumentList $argList -PassThru -WindowStyle Hidden
@@ -1489,7 +1522,9 @@ function Switch-App {
     $cur = Get-CurrentAppName
     $wasRunning = [bool](Test-Running 'web')
 
-    if ($cur -eq $hit.Name) { Write-Info "ใช้ $Version อยู่แล้ว"; return }
+    if ($cur -eq $hit.Name -and (Test-Path (Join-Path $Script:P.Www $cfg.appAlias))) {
+        Write-Info "ใช้ $($hit.Name) อยู่แล้ว"; return
+    }
     if ($wasRunning) { Stop-Web }
 
     Set-AppLink $hit.Name
@@ -1818,7 +1853,9 @@ function Get-OfficialUrls([string]$kind, [string]$ver) {
     switch ("$kind".ToLower()) {
         'php' {
             if ($ver -eq 'latest' -or -not $ver) { $ver = '8.3.36' }   # ค่าผ่านเกณฑ์ security-php.txt
-            $base = "php-$ver-Win32-vs16-x64.zip"   # Thread Safe x64 เสมอ
+            # PHP 8.4+ เปลี่ยน compiler เป็น VS17 (vs16 มีเฉพาะ 8.2/8.3) — hardcode vs16 ทำให้ 404
+            $vc = if ($ver -match '^8\.[45]\.') { 'vs17' } else { 'vs16' }
+            $base = "php-$ver-Win32-$vc-x64.zip"   # Thread Safe x64 เสมอ
             return @(
                 "https://windows.php.net/downloads/releases/$base",
                 "https://windows.php.net/downloads/releases/archives/$base"
@@ -2146,7 +2183,7 @@ function Write-PmaConfig([string]$PmaDir) {
     # generate www\phpmyadmin\config.inc.php จาก stack.json (host/port/user/pass)
     if (-not $PmaDir -or -not (Test-Path $PmaDir)) { return $false }
     $cfg = Get-Config
-    $secret = -join ((48..57) + (65..90) + (97..122) | Get-Random -Count 32 | ForEach-Object { [char]$_ })
+    $secret = Get-PmaBlowfish $cfg
     $pmaCfg = @"
 <?php
 /* aptstack phpMyAdmin config — generate จาก config\stack.json (aptstack db set-root / add-user) */
@@ -2154,10 +2191,10 @@ function Write-PmaConfig([string]$PmaDir) {
 `$i = 0;
 `$i++;
 `$cfg['Servers'][`$i]['host'] = '127.0.0.1';
-`$cfg['Servers'][`$i]['port'] = '$($cfg.dbPort)';
+`$cfg['Servers'][`$i]['port'] = '$(Escape-PhpSingle $cfg.dbPort)';
 `$cfg['Servers'][`$i]['auth_type'] = 'config';
-`$cfg['Servers'][`$i]['user'] = '$($cfg.dbUser)';
-`$cfg['Servers'][`$i]['password'] = '$($cfg.dbPass)';
+`$cfg['Servers'][`$i]['user'] = '$(Escape-PhpSingle $cfg.dbUser)';
+`$cfg['Servers'][`$i]['password'] = '$(Escape-PhpSingle $cfg.dbPass)';
 `$cfg['Servers'][`$i]['compress'] = false;
 `$cfg['Servers'][`$i]['AllowNoPassword'] = false;
 `$cfg['UploadDir'] = '';
@@ -2357,7 +2394,7 @@ function Cmd-Add($kind, $source, $extra) {
                     (Test-Path (Join-Path $srcFull 'aptstack.cmd'))
                 $isRootOrParent = ($srcFull -eq $rootFull) -or
                     ($parentOfRoot -and ($srcFull -eq $parentOfRoot.TrimEnd('\')))
-                if ($isRootOrParent -or ($looksBundle -and ($srcFull -like '*aptstack*'))) {
+                if ($isRootOrParent -or $looksBundle) {
                     Write-Err2 "ไม่ยอม add app จากโฟลเดอร์ stack/workspace: $srcFull"
                     Write-Info 'เลือกโฟลเดอร์แอปจริง (มี index.php) หรือ zip ใน downloads\'
                     Write-Info 'ตัวอย่าง: ..\my-app  ·  หรือพิมพ์หมายเลขในเมนู'
@@ -2367,6 +2404,10 @@ function Cmd-Add($kind, $source, $extra) {
             $name = if ($extra) { $extra } else {
                 $n = Split-Path $src -Leaf
                 $n -replace '\.(zip|7z|tar\.gz)$', ''
+            }
+            try { Guard-Name $name 'ชื่อ target' } catch {
+                Write-Err2 "ชื่อ target ไม่ถูกต้อง: '$name' — ระบุชื่อด้วย: aptstack add app <path> <name> ($($_.Exception.Message))"
+                return
             }
             if ([string]::IsNullOrWhiteSpace($name) -or $name -eq '.' -or $name -eq '..') {
                 Write-Err2 "ชื่อ target ไม่ถูกต้อง: '$name' — ระบุชื่อด้วย: aptstack add app <path> <name>"
@@ -2457,7 +2498,7 @@ function Cmd-Add($kind, $source, $extra) {
             if (-not (Test-Path (Join-Path $dest 'index.php'))) { throw 'zip ไม่มี index.php — ไม่ใช่ phpMyAdmin หรือเปล่า' }
             # config.inc.php ชี้ stack นี้ (port/user/pass จาก stack.json)
             $cfg = Get-Config
-            $secret = -join ((48..57) + (65..90) + (97..122) | Get-Random -Count 32 | ForEach-Object { [char]$_ })
+            $secret = Get-PmaBlowfish $cfg
             $pmaCfg = @"
 <?php
 /* aptstack phpMyAdmin config — generate อัตโนมัติ (port/user/pass จาก config\stack.json) */
@@ -2465,10 +2506,10 @@ function Cmd-Add($kind, $source, $extra) {
 `$i = 0;
 `$i++;
 `$cfg['Servers'][`$i]['host'] = '127.0.0.1';
-`$cfg['Servers'][`$i]['port'] = '$($cfg.dbPort)';
+`$cfg['Servers'][`$i]['port'] = '$(Escape-PhpSingle $cfg.dbPort)';
 `$cfg['Servers'][`$i]['auth_type'] = 'config';
-`$cfg['Servers'][`$i]['user'] = '$($cfg.dbUser)';
-`$cfg['Servers'][`$i]['password'] = '$($cfg.dbPass)';
+`$cfg['Servers'][`$i]['user'] = '$(Escape-PhpSingle $cfg.dbUser)';
+`$cfg['Servers'][`$i]['password'] = '$(Escape-PhpSingle $cfg.dbPass)';
 `$cfg['Servers'][`$i]['compress'] = false;
 `$cfg['Servers'][`$i]['AllowNoPassword'] = false;
 `$cfg['UploadDir'] = '';
@@ -2939,7 +2980,7 @@ function Cmd-Doctor {
             $bad = @()
             foreach ($m in $hits) {
                 $p = $m.Groups[1].Value.Trim('"').Replace('/', '\').TrimEnd('\').ToLowerInvariant()
-                if (-not $p.StartsWith($rootNorm, [StringComparison]::OrdinalIgnoreCase)) { $bad += $m.Groups[1].Value }
+                if (-not $p.StartsWith($rootNorm + '\', [StringComparison]::OrdinalIgnoreCase)) { $bad += $m.Groups[1].Value }
             }
             if ($bad.Count -gt 0) {
                 Write-Err2 "ไฟล์ $(Split-Path $f -Leaf) มี path ชี้ออกนอก bundle: $($bad[0])"
@@ -4361,7 +4402,14 @@ ORDER BY size_mb DESC;
     return $out
 }
 
+function Guard-DbName([string]$n, [string]$what = 'ชื่อ database') {
+    if ("$n" -notmatch '^[A-Za-z0-9_$]+$') {
+        throw "$what ไม่ถูกต้อง (อนุญาตเฉพาะ A-Z a-z 0-9 _ $)"
+    }
+}
+
 function Get-DatabaseTables([string]$dbName) {
+    Guard-DbName $dbName
     $cfg = Get-Config
     if (Test-PortFree $cfg.dbPort) { return @() }
     $client = Get-MysqlClient $cfg
@@ -4528,7 +4576,7 @@ function Cmd-Report([string]$a, [string]$b) {
         if (-not (Test-Path $f)) { continue }
         foreach ($m in [regex]::Matches((Get-Content $f -Raw), '(?m)^\s*[\w\-.]+\s*=\s*"?([A-Za-z]:[\\/][^\r\n"]*)"?\s*$')) {
             $p = $m.Groups[1].Value.Trim('"').Replace('/', '\').TrimEnd('\').ToLowerInvariant()
-            if (-not $p.StartsWith($rootNorm, [StringComparison]::OrdinalIgnoreCase)) { $pathBad++ }
+            if (-not $p.StartsWith($rootNorm + '\', [StringComparison]::OrdinalIgnoreCase)) { $pathBad++ }
         }
     }
     Add-Check 'path ใน ini อยู่ใน bundle' $(if ($pathBad -eq 0) { 'OK' } else { 'ERR' }) $(if ($pathBad -eq 0) { 'copy ไปเครื่องอื่นได้' } else { "$pathBad จุดชี้ออกจากโฟลเดอร์" })
@@ -4803,6 +4851,13 @@ $(if($dbStats.Length -gt 0){
     try { Start-Process $OutPath | Out-Null; Write-Info 'เปิดในเบราว์เซอร์ให้แล้ว' } catch { }
 }
 
+function Assert-Port([string]$p, [string]$what = 'พอร์ต') {
+    if ($p -notmatch '^\d+$') { throw "ใช้: $what ต้องเป็นตัวเลข" }
+    $n = [int]$p
+    if ($n -lt 1 -or $n -gt 65535) { throw "$what ต้องอยู่ระหว่าง 1–65535 (ได้รับ $n)" }
+    return $n
+}
+
 function Cmd-Config([string]$what, [string]$val, [string]$third, [string]$fourth) {
     # aptstack config                         -> ดูค่า webMode/dbMode/https/port/bind ปัจจุบัน
     # aptstack config web apache|builtin|auto -> ตั้ง webMode (HTTPS ใช้ได้กับ apache)
@@ -4873,12 +4928,6 @@ function Cmd-Config([string]$what, [string]$val, [string]$third, [string]$fourth
             $cfg = Get-Config
             $old = $cfg.dbMode
             $cfg.dbMode = $v
-            if ($v -eq 'external') {
-                if (-not $val -or $val -notmatch '^\d+$') {
-                    # ถ้าไม่ได้ระบุ port ใหม่ ให้ใช้ dbPort เดิม (มัก 3306 ของ XAMPP ต้องแก้เอง)
-                    Write-Info "dbPort ปัจจุบัน = $($cfg.dbPort) — ถ้า XAMPP ใช้ 3306: aptstack config port $($cfg.httpPort) 3306 $($cfg.httpsPort)"
-                }
-            }
             Save-Config $cfg
             Write-Head "dbMode: $old -> $v"
             if ($v -eq 'external') {
@@ -4939,13 +4988,13 @@ function Cmd-Config([string]$what, [string]$val, [string]$third, [string]$fourth
             $https = $fourth
             if (-not $http) { throw 'ใช้: aptstack config port <httpPort> [dbPort] [httpsPort]' }
             foreach ($v in @($http, $db, $https)) {
-                if ($v -and $v -notmatch '^\d+$') { throw 'ใช้: aptstack config port <httpPort> [dbPort] [httpsPort] (ต้องเป็นตัวเลข)' }
+                if ($v) { [void](Assert-Port $v 'พอร์ต') }
             }
             $cfg = Get-Config
             $old = "$($cfg.httpPort)/$($cfg.dbPort)/$($cfg.httpsPort)"
-            if ($http) { $cfg.httpPort = [int]$http }
-            if ($db) { $cfg.dbPort = [int]$db }
-            if ($https) { $cfg.httpsPort = [int]$https }
+            if ($http) { $cfg.httpPort = Assert-Port $http 'httpPort' }
+            if ($db) { $cfg.dbPort = Assert-Port $db 'dbPort' }
+            if ($https) { $cfg.httpsPort = Assert-Port $https 'httpsPort' }
             Save-Config $cfg
             Write-Head "port updated"
             Write-Info "http/db/https = $($cfg.httpPort)/$($cfg.dbPort)/$($cfg.httpsPort) (เดิม $old)"
@@ -4954,20 +5003,22 @@ function Cmd-Config([string]$what, [string]$val, [string]$third, [string]$fourth
         }
         default {
             if ($w -in @('http', 'httpport')) {
-                if (-not $val -or $val -notmatch '^\d+$') { throw 'ใช้: aptstack config http <port>' }
+                if (-not $val) { throw 'ใช้: aptstack config http <port>' }
+                $port = Assert-Port $val 'httpPort'
                 $cfg = Get-Config
-                $cfg.httpPort = [int]$val
+                $cfg.httpPort = $port
                 Save-Config $cfg
-                Write-Ok "httpPort = $val — aptstack restart"
+                Write-Ok "httpPort = $port — aptstack restart"
                 Warn-PrivilegedPort $cfg
                 return
             }
             if ($w -in @('dbport', 'mysqlport')) {
-                if (-not $val -or $val -notmatch '^\d+$') { throw 'ใช้: aptstack config dbport <port>' }
+                if (-not $val) { throw 'ใช้: aptstack config dbport <port>' }
+                $port = Assert-Port $val 'dbPort'
                 $cfg = Get-Config
-                $cfg.dbPort = [int]$val
+                $cfg.dbPort = $port
                 Save-Config $cfg
-                Write-Ok "dbPort = $val — aptstack restart (ถ้า external ต้องตรงกับ XAMPP ด้วย)"
+                Write-Ok "dbPort = $port — aptstack restart (ถ้า external ต้องตรงกับ XAMPP ด้วย)"
                 return
             }
             throw "ไม่รู้จัก '$w' — ใช้: aptstack config [status|web <mode>|db <mode>|https on|off|port <http> [db] [https]|bind <127.0.0.1|0.0.0.0>|http <port>|dbport <port>]"
@@ -5157,17 +5208,33 @@ function Get-RecordScriptPath {
     return $null
 }
 
-function Write-RecordEntry([string]$Command, [string]$Action, [string]$Value, [string]$Extra) {
+function Format-RecordArg([string]$s) {
+    # ห่อด้วย single quote เมื่อมีช่องไฟ (play ต้องแยก token ให้ถูก)
+    if ("$s" -match '\s') { return "'" + ("$s" -replace "'", "''") + "'" }
+    return "$s"
+}
+
+function Write-RecordEntry([string]$Command, [string]$Action, [string]$Value, [string]$Extra, [string]$Extra2 = '') {
     # เก็บคำสั่งที่รันลง .ps1 (record อยู่เท่านั้น) — เรียกซ้ำได้เหมือน docker compose script
     $path = Get-RecordScriptPath
     if (-not $path) { return }
     $skip = @('record', 'play', 'help', 'h', '?', '/?', '--help', 'service-run', 'run')
     if ($skip -contains "$Command".ToLower()) { return }
-    $parts = @('aptstack.cmd', "$Command")
-    if ($Action) { $parts += "$Action" }
-    if ($Value) { $parts += "$Value" }
-    if ($Extra) { $parts += "$Extra" }
-    $line = ($parts -join ' ')
+    # ห้ามเขียน credential ลง script ที่ play ซ้ำได้ (db set-root / db add-user)
+    # เก็บเป็น comment แทน -> play ข้ามบรรทัดนี้ไปเลย ไม่ตั้งรหัสผิดโดยไม่ตั้งใจ
+    $cmdLc = "$Command".ToLower()
+    $actLc = "$Action".ToLower()
+    $secret = ($cmdLc -eq 'db' -and $actLc -in @('set-root', 'add-user', 'setroot', 'adduser'))
+    if ($secret) {
+        $line = "# [SKIP] aptstack.cmd $Command $Action <secret> — รหัสผ่านไม่ถูกบันทึก (ตั้งใหม่ก่อน play)"
+    } else {
+        $parts = @('aptstack.cmd', "$Command")
+        if ($Action) { $parts += "$Action" }
+        if ($Value)  { $parts += (Format-RecordArg "$Value") }
+        if ($Extra)  { $parts += (Format-RecordArg "$Extra") }
+        if ($Extra2) { $parts += (Format-RecordArg "$Extra2") }
+        $line = ($parts -join ' ')
+    }
     try {
         $hdr = ''
         if (-not (Test-Path $path)) {
@@ -5255,12 +5322,16 @@ function Cmd-Play([string]$file) {
     $i = 0
     foreach ($raw in $lines) {
         $i++
-        $t = "$raw".Trim() -replace '\s+', ' '
+        $t = "$raw".Trim()
         # normalize: aptstack.cmd X -> args for dispatcher
         if ($t -match '^aptstack\.cmd\s+(.*)$') { $t = $Matches[1] }
         elseif ($t -match '^as\.cmd\s+(.*)$') { $t = $Matches[1] }
-        $tok = @()
-        foreach ($w in ($t -split ' ')) { if ($w) { $tok += $w } }
+        # แยก token แบบรองรับ 'single quote' (และ '' เป็น ' ภายใน) — กัน path ที่มีช่องไฟแตก
+        $tok = @([regex]::Matches($t, "'((?:[^']|'')*)'|`"([^`"]*)`"|(\S+)") | ForEach-Object {
+            if ($_.Groups[1].Success) { $_.Groups[1].Value -replace "''", "'" }
+            elseif ($_.Groups[2].Success) { $_.Groups[2].Value }
+            else { $_.Groups[3].Value }
+        })
         if ($tok.Count -eq 0) { continue }
         Write-Host ''
         Write-Host ("  [{0}/{1}] aptstack {2}" -f $i, $lines.Count, $t) -ForegroundColor Cyan
@@ -5294,7 +5365,11 @@ function Confirm-Action([string]$Prompt, [string]$Expect = 'y') {
 
 function Guard-Name([string]$n, [string]$what = 'ชื่อ') {
     if ([string]::IsNullOrWhiteSpace($n)) { throw "ต้องระบุ$what" }
-    if ($n -match '[\\/]|(\.\.)') { throw "$what ผิดปกติ (มี \ / หรือ ..): $n" }
+    if ($n -match '[\x00-\x1F<>:"/\\|?*]|\.\.') { throw "$what ผิดปกติ (มีอักขระต้องห้าม หรือ ..): $n" }
+    if ($n -ne $n.Trim()) { throw "$what ผิดปกติ (มีช่องไฟหัว/ท้าย): $n" }
+    if ($n -in @('CON','PRN','AUX','NUL','COM1','COM2','COM3','COM4','COM5','COM6','COM7','COM8','COM9','LPT1','LPT2','LPT3','LPT4','LPT5','LPT6','LPT7','LPT8','LPT9')) {
+        throw "$what ผิดปกติ (ชื่ออุปกรณ์สงวนของ Windows): $n"
+    }
 }
 
 function Get-FolderSizeMB($p) {
@@ -5453,7 +5528,7 @@ function Cmd-Remove($what, $name, $extra) {
                 if (Test-Path $dd) {
                     $ddFull = [IO.Path]::GetFullPath($dd).TrimEnd('\')
                     $dataRoot = [IO.Path]::GetFullPath($Script:P.Data).TrimEnd('\')
-                    if (-not $ddFull.StartsWith($dataRoot, [StringComparison]::OrdinalIgnoreCase)) { throw "ป้องกัน: path ไม่อยู่ใน data\ ($ddFull)" }
+                    if (-not $ddFull.StartsWith($dataRoot + '\', [StringComparison]::OrdinalIgnoreCase)) { throw "ป้องกัน: path ไม่อยู่ใน data\ ($ddFull)" }
                     Remove-Item -LiteralPath $ddFull -Recurse -Force
                     Write-Ok "ลบ datadir แล้ว: $ddFull"
                 }
@@ -5466,7 +5541,7 @@ function Cmd-Remove($what, $name, $extra) {
                 if (-not (Confirm-Action "พิมพ์ y เพื่อลบ binary ($mbBin MB)")) { Write-Info 'ยกเลิก (data ที่สั่งลบไปแล้วยังคงอยู่ถ้ามี)'; return }
                 $dirFull = [IO.Path]::GetFullPath($dir).TrimEnd('\')
                 $stackRoot = [IO.Path]::GetFullPath($Script:P.MySqlRoot).TrimEnd('\')
-                if (-not $dirFull.StartsWith($stackRoot, [StringComparison]::OrdinalIgnoreCase)) { throw "ป้องกัน: path ไม่อยู่ใน stack\mysql\ ($dirFull)" }
+                if (-not $dirFull.StartsWith($stackRoot + '\', [StringComparison]::OrdinalIgnoreCase)) { throw "ป้องกัน: path ไม่อยู่ใน stack\mysql\ ($dirFull)" }
                 Remove-Item -LiteralPath $dirFull -Recurse -Force
                 Write-Ok "ลบ binary แล้ว: $dirFull"
             }
@@ -5578,10 +5653,14 @@ function Parse-Pick([string]$s, [int]$max) {
 function Test-PortUp([int]$Port) {
     try {
         $c = New-Object Net.Sockets.TcpClient
-        $t = $t2 = $c.BeginConnect('127.0.0.1', $Port, $null, $null)
-        $ok = $t.AsyncWaitHandle.WaitOne(250, $false)
-        $c.Close()
-        return [bool]$ok
+        try {
+            $t = $c.BeginConnect('127.0.0.1', $Port, $null, $null)
+            $ok = $t.AsyncWaitHandle.WaitOne(250, $false)
+            # WaitOne คืน True แม้ timeout — ต้องเช็ค IsCompleted + EndConnect จริง
+            if (-not $ok -or -not $t.IsCompleted) { return $false }
+            $c.EndConnect($t)
+            return $c.Connected
+        } finally { $c.Close() }
     } catch { return $false }
 }
 
@@ -5901,7 +5980,7 @@ function Cmd-Pull($kind, $target, $extra) {
                 'dump' {
                     $tools = Get-RootMysqlTools $Root $cfg
                     if (-not $tools) { throw 'ไม่พบ mariadb-dump ใน root นี้' }
-                    $outFile = Join-Path $tmpDumpDir (($p.Db -replace '[^\w.-]', '_') + '.sql')
+                    $outFile = Join-Path $tmpDumpDir ("{0:D2}_{1}.sql" -f $idx, ($p.Db -replace '[^\w.-]', '_'))
                     $dargs = @('--skip-ssl', '-h', '127.0.0.1', '-P', "$($p.SrcPort)", '--protocol=tcp', '--default-character-set=utf8mb4',
                                '-u', $p.SrcCfg.dbUser, "-p$($p.SrcCfg.dbPass)", '--single-transaction', '--routines', '--triggers',
                                '--databases', $p.Db)
@@ -5910,9 +5989,8 @@ function Cmd-Pull($kind, $target, $extra) {
                     Invoke-FileProgress $act $pr $outFile $p.EstMB
                     $ErrorActionPreference = $oldEap
                     if ($pr.ExitCode -ne 0 -or -not (Test-Path $outFile)) { throw "dump $($p.Db) ล้มเหลว (exit $($pr.ExitCode))" }
-                    $p.DumpFile = $outFile
-                    # ผูกไฟล์ให้ขั้น import ของ db นี้
-                    foreach ($q in $plan) { if ($q.Act -eq 'import' -and -not $q.SrcFile -and $q.Db -eq $p.Db) { $q.SrcFile = $outFile } }
+                    # ผูกไฟล์นี้ให้ขั้น import แรกที่ยังไม่มีไฟล์ของ db เดียวกัน (กันชื่อ db ซ้ำจาก 2 root ทับกัน)
+                    foreach ($q in $plan) { if ($q.Act -eq 'import' -and -not $q.SrcFile -and $q.Db -eq $p.Db) { $q.SrcFile = $outFile; break } }
                     Write-Ok ("dump {0} สำเร็จ ({1:N1} MB)" -f $p.Db, ((Get-Item $outFile).Length / 1MB))
                 }
                 'stage' {
@@ -6603,8 +6681,11 @@ function Get-RemoteMainVersion {
 }
 
 function Test-VersionNewer([string]$Remote, [string]$Local) {
-    try { return ([version]$Remote -gt [version]$Local) }
-    catch { return ("$Remote" -ne "$Local") }
+    # parse ไม่ได้ (เช่น 2.0.0-beta / tag ไม่ใช่เลขเวอร์ชัน) -> อย่าถือว่าใหม่กว่า ไม่งั้นแจ้งอัปเดตหลอก
+    $rv = $null; $lv = $null
+    if (-not [version]::TryParse("$Remote", [ref]$rv)) { return $false }
+    if (-not [version]::TryParse("$Local", [ref]$lv)) { return $false }
+    return ($rv -gt $lv)
 }
 
 function Invoke-UpdateDownload([string]$Url, [string]$OutFile) {
@@ -7268,7 +7349,7 @@ switch ($Command.ToLower()) {
 }
 
 # หลังรันคำสั่งสำเร็จ — ถ้า record อยู่ ให้เขียนลง script (ยกเว้น record/play เอง)
-if ($Command) { Write-RecordEntry $Command $Action $Value $Extra }
+if ($Command) { Write-RecordEntry $Command $Action $Value $Extra $Extra2 }
 }
 catch {
     $raw = "$($_.Exception.Message)"
