@@ -16,7 +16,8 @@ devstack does not have: **app-version switching** and **Windows Service install*
 > [cross-version PHP testing](docs/PHP-SWITCH-TEST.md) ·
 > deep dives: [review](review.md) (bugs found & fixed) · [audit](audit.md) (security) ·
 > [concept](concept.md) (architecture) · [soul](soul.md) (philosophy) · [ai](ai.md) (for AI agents) ·
-> สรุปการแก้ไข 1.4.2 [HTML](docs/FIX-SUMMARY-20261228.html)
+> สรุปการแก้ไข 1.4.2 [HTML](docs/FIX-SUMMARY-20261228.html) ·
+> สถานะงาน/สิ่งที่ต้องทำต่อ [WORK-STATE.md](docs/WORK-STATE.md)
 
 ---
 
