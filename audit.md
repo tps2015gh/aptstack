@@ -92,13 +92,13 @@ PHP 8.3.36 · ZTS · mysqli/pdo_mysql/curl/gd/openssl/mbstring/intl/zip = loaded
 
 | # | ความเสี่ยง | ระดับ | สถานะ / บรรเทา |
 |---|---|---|---|
-| R1 | **`root/root` ค่าเริ่มต้น** | สูง | ยังไม่แก้ — **บังคับเปลี่ยนก่อนขึ้นจริง** (checklist) |
-| R2 | `config\stack.json` มีรหัสผ่าน DB **เปล่า** | สูง | อยู่ในโฟลเดอร์สิทธิ์ผู้ใช้; ห้ามแชร์โฟลเดอร์ / commit |
-| R3 | binary โหลดจากเน็ตไม่ verify checksum อัตโนมัติ | กลาง-สูง | ✅ PHP 1.4.2: `add php <ver>` ตรวจ SHA256 อัตโนมัติ (sha256sum.txt / CycloneDX SBOM) · Apache/MariaDB ยังเช็คเอง (OFFLINE-DEPLOY.md) |
-| R4 | service รันเป็น **LocalSystem** | กลาง | ถ้า bundle ถูกแทรก = ได้สิทธิ์สูงสุด → รักษาสิทธิ์โฟลเดอร์, อย่าให้ user ทั่วไปเขียนได้ |
-| R5 | ยังไม่มี HTTPS โดยปริยาย | กลาง | ถ้าเปิดออกเน็ตต้อง `tls init/import` + reverse proxy |
-| R6 | phpMyAdmin อยู่ใน `www\` (ถ้ามี) | กลาง | เป็นเครื่องมือ admin บน port เดียวกับเว็บ → ควรใส่ auth/จำกัด IP หรือเอาออกบน production |
-| R7 | PHP `shell_exec` เปิดใช้งาน (sysinfo ตัวอย่างใช้) | กลาง | ตัวอย่างไม่รับ input จากผู้ใช้; ถ้าแอปจริงไม่ใช้ ให้ใส่ใน `disable_functions` |
+| R1 | **`root/root` ค่าเริ่มต้น** | สูง | ยังไม่แก้ — เปิด [#47](https://github.com/tps2015gh/aptstack/issues/47) (bump รหัสผ่านอัตโนมัติ) + [#48](https://github.com/tps2015gh/aptstack/issues/48) (`doctor --prod`) |
+| R2 | `config\stack.json` มีรหัสผ่าน DB **เปล่า** | สูง | อยู่ในโฟลเดอร์สิทธิ์ผู้ใช้; ห้ามแชร์โฟลเดอร์ / commit · ACL → [#52](https://github.com/tps2015gh/aptstack/issues/52) |
+| R3 | binary โหลดจากเน็ตไม่ verify checksum อัตโนมัติ | กลาง-สูง | ✅ PHP 1.4.2: `add php <ver>` ตรวจ SHA256 อัตโนมัติ (sha256sum.txt / CycloneDX SBOM) · Apache/MariaDB → [#51](https://github.com/tps2015gh/aptstack/issues/51) |
+| R4 | service รันเป็น **LocalSystem** | กลาง | มี `-ServiceUser` แล้ว แต่ค่าเริ่มยัง LocalSystem → [#52](https://github.com/tps2015gh/aptstack/issues/52) |
+| R5 | ยังไม่มี HTTPS โดยปริยาย | กลาง | ถ้าเปิดออกเน็ตต้อง `tls init/import` + reverse proxy · cert/key คู่กัน + production gate → [#54](https://github.com/tps2015gh/aptstack/issues/54) |
+| R6 | phpMyAdmin อยู่ใน `www\` (ถ้ามี) | กลาง | เครื่องมือ admin บน port เดียวกับเว็บ → ตรวจใน `doctor --prod` [#48](https://github.com/tps2015gh/aptstack/issues/48) |
+| R7 | PHP `shell_exec` เปิดใช้งาน (sysinfo ตัวอย่างใช้) | กลาง | sysinfo จำกัด loopback+opt-in แล้ว; profile `prod`/`disable_functions` → [#53](https://github.com/tps2015gh/aptstack/issues/53) |
 | R8 | ข้อมูลจริงอยู่บนดิสก์ (`data\`, dumps) | สูง (ข้อมูล) | gitignore กัน commit แล้ว — แต่**การเข้ารหัสดิสก์/สิทธิ์โฟลเดอร์** ต้องดูแลเอง |
 | R9 | `versions\` ถูกเสิร์ฟเป็น docroot (ผ่าน junction) | กลาง | มี `RedirectMatch 404` กันพาธระบบ + `AllowOverride` เปิดให้แอปใช้ `.htaccess` |
 | R10 | self-signed trust อยู่ที่ผู้ใช้ปัจจุบันเท่านั้น | ต่ำ | ถ้าย้ายผู้ใช้/เครื่อง ต้อง `tls init` ใหม่ |
@@ -106,6 +106,9 @@ PHP 8.3.36 · ZTS · mysqli/pdo_mysql/curl/gd/openssl/mbstring/intl/zip = loaded
 ---
 
 ## 7. Checklist ก่อนเปิดใช้จริง (production gate)
+
+> สถานะงานที่ยังไม่แก้โค้ดติดตามเป็น issue [#47–#57](https://github.com/tps2015gh/aptstack/issues?q=is%3Aissue+is%3Aopen+%5BPROD%5D)
+> ตารางสรุป/ลำดับความสำคัญ → [docs/ISSUE-TRACKING.md](docs/ISSUE-TRACKING.md)
 
 ```cmd
 aptstack doctor              :: ต้องไม่มี [ERR]

@@ -1,6 +1,7 @@
 # Work State — aptstack (2026-12-28)
 
-> เอกสารส่งต่อสถานะงาน_after รอบแก้ไข 44 issue · ใช้เป็น "เช็กลิสต์สิ่งที่ต้องโฟกัส/แก้ต่อ/เฝ้าระวังเมื่อเปลี่ยนโค้ด"
+> เอกสารส่งต่อสถานะงานหลังรอบแก้ไข 44 issue · ใช้เป็น "เช็กลิสต์สิ่งที่ต้องโฟกัส/แก้ต่อ/เฝ้าระวังเมื่อเปลี่ยนโค้ด"
+> ตารางติดตาม issue ทั้งหมด → [ISSUE-TRACKING.md](ISSUE-TRACKING.md)
 > สรุปแบบ HTML สำหรับพิมพ์/แชร์ → [FIX-SUMMARY-20261228.html](FIX-SUMMARY-20261228.html)
 > รายละเอียดการเปลี่ยนแปลง → [../CHANGELOG.md](../CHANGELOG.md) (v1.4.2)
 
@@ -13,7 +14,7 @@
 | Repo | `tps2015gh/aptstack` (`main`) |
 | HEAD | `6ff8fb3` (docs summary) · ก่อนหน้า `48a3485` (fix #5–#18) · `bcbeb15` (merge PR #46: #21–#45) |
 | VERSION | `1.4.2` |
-| Issue | ปิด **44** รายการ (#5–#19, #21–#45) · เปิด **1** รายการ: `#20 [Enhancement] nginx reverse proxy` (roadmap, ไม่ใช่บั๊ก) |
+| Issue | ปิด **44** รายการ (#5–#19, #21–#45) · เปิด **12** รายการ: `#20` roadmap + `#47–#57` production gate (ยังไม่แก้โค้ด) → [ISSUE-TRACKING.md](ISSUE-TRACKING.md) |
 | PR | #46 merged; อัปเดตคำอธิบายให้ครบ #21–#45 แล้ว |
 | โค้ดเปลี่ยน | 25 ไฟล์, +1,466 / −232 บรรทัด (นับถึง `48a3485`) + ไฟล์สรุป HTML/MD นี้ |
 | ทดสอบ | `tests/test_all.ps1 -Live` → **PASS=40 FAIL=0** (Windows PowerShell 5.1) · `pwsh 7` → **PASS=39 FAIL=0** · โคลน `main` ใหม่ → 40/40 |
@@ -37,26 +38,28 @@
 
 ---
 
-## 4. What to Focus / Fix ต่อไป (เรียงความสำคัญ)
+## 4. What to Focus / Fix ต่อไป (อ้างอิงเลข Issue จริง)
+
+ตารางเต็ม + ช่อง `[ ]`/`[x]` → [ISSUE-TRACKING.md](ISSUE-TRACKING.md)
 
 ### P0 — ปิด production gate ก่อนรับงานจริง
-1. **`Get-Config` ยัง default `dbPass = 'root'`** (`aptstack.ps1` ~บรรทัด 178)
-   — `setup.ps1` สุ่มให้แล้ว แต่ `aptstack init` ตรง ๆ ยังได้ `root/root`
-   → ตัดสินใจ: สุ่มอัตโนมัติตอนสร้าง `config\stack.json` ครั้งแรก + พิมพ์รหัสให้ผู้ใช้บันทึก หรือกำหนดให้บังคับ `aptstack db set-root` ก่อน `start` พร้อมอัปเดต `SCENARIO.md`/คู่มือให้ตรง
-2. **ทดสอบบน Windows Server 2019/2022 จริง**: `aptstack service install <DOMAIN\User>` → boot → SCM restart เมื่อฆ่า runner → `aptstack doctor` ไม่มี `[ERR]`
-3. **`migrate mysql` กับ engine ที่สองของจริง** (เช่น 11.4.13 → 10.11.x): dump/restore + ตรวจข้อมูล + rollback ด้วย `use mysql <เดิม>` (ตอนนี้มีแค่ mock ใน `tests/test_all.ps1`)
-4. **TLS + firewall drill**: `tls import` cert จริง, `config bind 0.0.0.0`, ทดสอบ `https -> 200 OK`, ตรวจว่า phpMyAdmin/console ไม่หลุดออก LAN
+1. **#47** `Get-Config` ยัง default `dbPass = 'root'` (`aptstack.ps1:178`) — สุ่มอัตโนมัติตอนสร้าง config ครั้งแรก หรือบังคับ `aptstack db set-root`
+2. **#48** `doctor --prod` ยังไม่ fail บน credential อ่อน / `bind` เปิดแต่ไม่มี `consolePass` / phpMyAdmin / ACL หลวม
+3. **#49** ไม่มี GitHub Actions CI + ยังไม่ผ่านทดสอบ Windows Server 2019/2022 + service boot จริง
+4. **#50** `migrate mysql` ยังไม่ทดสอบ engine ที่สองของจริง + restore ใช้ `--force` ไม่ verify ข้อมูลหลัง import
 
 ### P1 — Hardening เพิ่มเติม
-5. ให้ `aptstack init` / templates แนะนำ `disable_functions` สำหรับ `shell_exec` (หรือทำ `templates/php-hardening.ini` เป็น profile `dev` vs `prod`)
-6. ตรวจ SHA256 อัตโนมัติสำหรับ **Apache/MariaDB** เหมือน PHP (`Get-ExpectedPhpSha256` ขยายเป็น generic checksum resolver)
-7. คำสั่งล็อกสิทธิ์ bundle ให้เฉพาะ admin/SYSTEM (เสริม `-ServiceUser`) + ทดสอบว่า user ทั่วไปเขียน `aptstack.ps1` ไม่ได้
-8. บังคับ `consolePass` หรือให้คำเตือนดังเมื่อ `bindAddress != 127.0.0.1` และยังไม่ได้ตั้งรหัส console
+5. **#51** ตรวจ SHA256 อัตโนมัติสำหรับ Apache/MariaDB ให้ครบเหมือน PHP
+6. **#52** ล็อกสิทธิ์ bundle + ตรวจ ACL/LocalSystem ใน `doctor --prod`
+7. **#53** `disable_functions` profile สำหรับ prod + ไม่ติดตั้ง `sysinfo-app` อัตโนมัติ
+8. **#54** TLS ตรวจ cert/key คู่กัน + ปฏิเสธ self-signed ใน production gate
+9. **#55** `vhosts.json` validate hostname/directive + แยก bind ต่อ vhost
+10. **#56** log rotation / dump retention
 
 ### P2 — โครงสร้าง / อนาคต
-9. **#20 nginx reverse proxy** (roadmap ที่ยังเปิดอยู่) — ถ้าทำ ต้องรักษา loopback-by-default, `add/use/rollback`, `doctor`, `dist`, `update` ให้ครบตาม acceptance criteria ใน issue
-10. แยก `aptstack.ps1` (~7,500 บรรทัด) เป็น modules หรือเพิ่ม **GitHub Actions CI** รัน `tests/test_all.ps1` บน `windows-latest` ทุก push/PR
-11. อัปเดต `apphistory.md` / timeline ให้ถึง 1.4.2 และทบทวน `review.md` §6 หลังผ่าน P0 ทั้งหมด
+11. **#57** ย้ายเกณฑ์ advisory ออกจาก hardcode ให้เป็นแหล่งเดียว + ลบข้อความอ้าง `security-php.txt` ใน `Cmd-Doctor:2979`
+12. **#20** nginx reverse proxy (roadmap เดิม) — รักษา loopback-by-default, `add/use/rollback`, `doctor`, `dist`, `update` ให้ครบ
+13. แยก `aptstack.ps1` (~7,500 บรรทัด) เป็น modules + อัปเดต `apphistory.md`/timeline ถึง 1.4.2 หลังปิด P0 ทั้งหมด
 
 ---
 

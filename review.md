@@ -94,14 +94,22 @@
 
 ## 5. ข้อเสนอแนะก่อนถือว่า "production"
 
-- [x] รัน `migrate` end-to-end แบบจำลองด้วย engine ที่สอง (`tests\test_all.ps1`) — รันของจริงบน Windows ยังแนะนำ
+> ติดตามสถานะแบบรวมได้ที่ [docs/ISSUE-TRACKING.md](docs/ISSUE-TRACKING.md) ·
+> เปิด issue ไว้แล้ว #47–#57 (ยังไม่ได้แก้โค้ด ณ 1.4.2)
+
+- [x] รัน `migrate` end-to-end แบบจำลองด้วย engine ที่สอง (`tests\test_all.ps1`)
 - [x] เพิ่ม verify SHA256 ตอน `add php` (เทียบกับ `sha256sum.txt` / CycloneDX SBOM)
-- [ ] ทดสอบบน Windows Server 2019/2022 + เป็น service ตั้งแต่บูต
-- [ ] เปลี่ยนรหัสผ่าน DB + จำกัด firewall ก่อนเปิดพอร์ตออก
+- [ ] **#47** เปลี่ยนรหัสผ่าน DB root อัตโนมัติตอน `aptstack init` (ยัง default `root/root`)
+- [ ] **#48** `doctor --prod` บังคับ fail บน credential อ่อน / console ไม่มีรหัส / phpMyAdmin / ACL หลวม
+- [ ] **#49** ทดสอบบน Windows Server 2019/2022 + เป็น service ตั้งแต่บูต + มี CI
+- [ ] **#50** รัน `migrate` จริงกับ engine ที่สอง + verify ข้อมูลหลัง restore
+- [ ] **#51–#56** hardening: SHA256 Apache/MariaDB, ACL/LocalSystem, `disable_functions`, cert/key คู่กัน, vhost validate, log rotation
+- [ ] **#57** เกณฑ์ advisory แหล่งเดียว + ลบข้อความอ้าง `security-php.txt`
 - [ ] static review โค้ดแอป (แยกขอบเขต)
 
 ## 6. คำตัดสิน
 
 **ผ่านสำหรับใช้เป็นเครื่องมือ deploy/test บน Windows ภายในเครื่องและ lab** —
 มี health probe จริง, doctor ที่ fail ได้, rollback ได้เสมอ, ไม่มีของ sensitive หลุด repo
-**ยังไม่ผ่านสำหรับประกาศว่า production-ready ทุกด้าน** จนกว่าข้อเสนอแนะในข้อ 5 จะครบ
+**ยังไม่ผ่านสำหรับประกาศว่า production-ready ทุกด้าน** จนกว่าจะปิด P0 (#47–#50) และ P1 (#51–#56) ครบ
+ตาม [docs/ISSUE-TRACKING.md](docs/ISSUE-TRACKING.md)
